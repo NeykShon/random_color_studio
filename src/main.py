@@ -1,4 +1,5 @@
 import colorsys
+from datetime import date
 import math
 import random
 import sys
@@ -45,8 +46,13 @@ from scripts.color_math import (
 )
 from scripts.logger import log
 from scripts.settings import CONFIG, LANG
-from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel
+from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel, WinterOverlay
 from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card
+
+
+def is_winter_holiday(today=None):
+    today = today or date.today()
+    return (today.month == 12 and today.day >= 20) or (today.month == 1 and today.day <= 10)
 
 
 class Main(QWidget):
@@ -122,10 +128,25 @@ class Main(QWidget):
         self.right = card(self, 430)
         self.build_right(QVBoxLayout(self.right))
         layout.addWidget(self.right)
+
+        # Новогодний оверлей (активен с 20 декабря по 10 января)
+        self.winter = None
+        if is_winter_holiday():
+            self.winter = WinterOverlay(self)
+            self.winter.show()
+            self.winter.raise_()
+            log.info("Активирована новогодняя пасхалка: снежинки и снеговик")
+
         QApplication.instance().installEventFilter(self)
         self.refresh(force_qss=True)
         self.setFocus()
         log.info(f"Приложение запущено. Стартовый цвет: {to_hex(self.color)}")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.winter:
+            self.winter.setGeometry(self.rect())
+            self.winter.raise_()
 
     def build_left(self, box):
         box.setContentsMargins(12, 12, 12, 12)
@@ -304,6 +325,8 @@ class Main(QWidget):
             self.spread.setValue(spread)
         new_col = random_color(spread)
         log.info(f"Сгенерирован цвет {to_hex(new_col)} (разброс: {spread})")
+        if self.winter:
+            self.winter.wave_hello()
         self.start_wave(new_col, origin)
 
     def release_new(self):
@@ -323,7 +346,6 @@ class Main(QWidget):
         self.wave[3] = value
         current = mix(start_col, target_col, value)
         self.set_base_color(current)
-        # Обновляем тему и элементы без тяжёлого парсинга QSS на каждом кадре
         self.refresh(editor=False, tools=True, force_qss=False)
 
     def wave_end(self):
@@ -444,6 +466,8 @@ class Main(QWidget):
 
     def toggle_right(self):
         self.right.setVisible(self.right.isHidden())
+        if self.winter:
+            self.winter.raise_()
 
     def escape(self):
         if self.mosaic and self.mosaic.isVisible():
@@ -462,7 +486,6 @@ class Main(QWidget):
         return panel, ink, mix(panel, ink, 0.68), mix(panel, ink, 0.18)
 
     def _apply_fast_theme(self, panel_rgb, ink_rgb, muted_rgb, track_rgb, force_qss=False):
-        """Быстрое обновление темы через QPalette и CardFrame без перепарсинга CSS на каждом кадре."""
         self.left.setBgColor(panel_rgb)
         self.right.setBgColor(panel_rgb)
         self.picked_card.setBgColor(panel_rgb)
@@ -483,12 +506,10 @@ class Main(QWidget):
         pal.setColor(QPalette.PlaceholderText, muted_q)
         self.setPalette(pal)
 
-        # Обновляем палитру дочерних виджетов без пересчёта layout
         for w in self.findChildren(QWidget):
             if not isinstance(w, Swatch):
                 w.setPalette(pal)
 
-        # QSS обновляем только когда цвет сменился достаточно сильно или при force_qss
         theme_key = (
             panel_rgb[0] // 8, panel_rgb[1] // 8, panel_rgb[2] // 8,
             ink_rgb[0] // 8, ink_rgb[1] // 8, ink_rgb[2] // 8,
@@ -547,6 +568,8 @@ class Main(QWidget):
             self.sync_tools()
         self.update_target_indicator()
         self.show_selected()
+        if self.winter:
+            self.winter.raise_()
         self.update()
 
     def sync_editor(self):
@@ -678,7 +701,6 @@ class Main(QWidget):
             self.update_ui_labels()
 
     def _get_bg_pixmap(self):
-        """Кэширует сложный градиент фона в QPixmap, чтобы не пересчитывать на каждом кадре."""
         key = (self.width(), self.height(), self.color)
         if self._bg_cache is not None and self._bg_cache_key == key:
             return self._bg_cache

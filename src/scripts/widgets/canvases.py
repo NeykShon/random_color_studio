@@ -1,8 +1,16 @@
 import math
 import random
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import QLabel, QWidget
 
 from scripts.color_math import RGB_HUE, RYB, from_hsv, interp, luminance, mix, to_hex
@@ -146,6 +154,179 @@ class Mosaic(QWidget):
                                 cell = clip(cell, (sx, sy), seeds[i + di, j + dj])
                     poly(*[(sx + (x - sx) * .9, sy + (y - sy) * .9)
                            for x, y in cell])
+
+
+class WinterOverlay(QWidget):
+    """Новогодняя пасхалка (20 декабря — 10 января): падающие снежинки и снеговик в углу."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setGeometry(parent.rect())
+        self.flakes = []
+        self._phase = 0.0
+        self._wave_t = 0.0
+        self._init_flakes(65)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(33)
+
+    def _init_flakes(self, count):
+        w = max(self.width(), 1280)
+        h = max(self.height(), 780)
+        self.flakes = []
+        for _ in range(count):
+            self.flakes.append([
+                random.uniform(0, w),
+                random.uniform(0, h),
+                random.uniform(2.2, 5.8),
+                random.uniform(0.7, 2.0),
+                random.uniform(0, math.tau),
+                random.random() > 0.65,
+            ])
+
+    def resizeEvent(self, e):
+        self.setGeometry(self.parentWidget().rect())
+        super().resizeEvent(e)
+
+    def _tick(self):
+        if not self.isVisible():
+            return
+        w = max(self.width(), 1)
+        h = max(self.height(), 1)
+        self._phase += 0.04
+        if self._wave_t > 0:
+            self._wave_t = max(0.0, self._wave_t - 0.025)
+
+        for flake in self.flakes:
+            flake[1] += flake[3]
+            flake[0] += math.sin(self._phase + flake[4]) * 0.65
+            if flake[1] > h + 10:
+                flake[1] = -10.0
+                flake[0] = random.uniform(0, w)
+            if flake[0] < -10:
+                flake[0] = w + 10
+            elif flake[0] > w + 10:
+                flake[0] = -10
+        self.update()
+
+    def wave_hello(self):
+        self._wave_t = 1.0
+
+    def _draw_snowflake(self, p, x, y, r, angle):
+        p.save()
+        p.translate(x, y)
+        p.rotate(math.degrees(angle))
+        p.setPen(QPen(QColor(255, 255, 255, 210), 1.3, Qt.SolidLine, Qt.RoundCap))
+        for i in range(3):
+            p.rotate(60)
+            p.drawLine(QPointF(-r, 0), QPointF(r, 0))
+            branch = r * 0.45
+            p.drawLine(QPointF(r * 0.55, 0), QPointF(r * 0.55 + branch * 0.6, -branch * 0.6))
+            p.drawLine(QPointF(r * 0.55, 0), QPointF(r * 0.55 + branch * 0.6, branch * 0.6))
+            p.drawLine(QPointF(-r * 0.55, 0), QPointF(-r * 0.55 - branch * 0.6, -branch * 0.6))
+            p.drawLine(QPointF(-r * 0.55, 0), QPointF(-r * 0.55 - branch * 0.6, branch * 0.6))
+        p.restore()
+
+    def _draw_snowman(self, p):
+        # Размещаем снеговика внизу по центру между левой и правой карточками
+        cx = self.width() / 2 - 215
+        by = self.height() - 16
+        sway = math.sin(self._phase * 0.8) * 1.5
+
+        p.save()
+        p.translate(cx, by)
+
+        # Лёгкий сугроб под снеговиком
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 195))
+        p.drawEllipse(QPointF(0, 2), 46, 12)
+
+        def snow_ball(x, y, r):
+            grad = QRadialGradient(x - r * 0.28, y - r * 0.28, r * 1.35)
+            grad.setColorAt(0.0, QColor(255, 255, 255, 245))
+            grad.setColorAt(0.75, QColor(236, 244, 255, 240))
+            grad.setColorAt(1.0, QColor(200, 218, 240, 235))
+            p.setBrush(grad)
+            p.setPen(QPen(QColor(180, 200, 225, 140), 1.0))
+            p.drawEllipse(QPointF(x, y), r, r)
+
+        # Три снежных кома
+        snow_ball(0, -18, 22)
+        snow_ball(sway * 0.5, -48, 16)
+        snow_ball(sway, -71, 12)
+
+        # Руки-веточки (правая машет при клике)
+        p.setPen(QPen(QColor(102, 68, 42, 230), 2.2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(-14 + sway * 0.5, -50), QPointF(-30 + sway * 0.5, -60))
+        p.drawLine(QPointF(-25 + sway * 0.5, -57), QPointF(-28 + sway * 0.5, -64))
+
+        arm_wave = math.sin(self._phase * 5.0) * 10 * self._wave_t
+        p.drawLine(
+            QPointF(14 + sway * 0.5, -50),
+            QPointF(30 + sway * 0.5, -62 - arm_wave),
+        )
+        p.drawLine(
+            QPointF(25 + sway * 0.5, -58 - arm_wave * 0.7),
+            QPointF(29 + sway * 0.5, -65 - arm_wave),
+        )
+
+        # Красный шарф
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(218, 56, 56, 235))
+        p.drawRoundedRect(QRectF(-12 + sway * 0.8, -61, 24, 5.5), 2.5, 2.5)
+        p.drawRoundedRect(QRectF(4 + sway * 0.8, -58, 5.5, 15), 2.5, 2.5)
+
+        # Пуговицы-угольки
+        p.setBrush(QColor(40, 45, 55, 230))
+        for py in (-51, -44, -24, -15):
+            p.drawEllipse(QPointF(sway * 0.4, py), 1.8, 1.8)
+
+        # Глаза
+        p.drawEllipse(QPointF(-4 + sway, -73), 1.6, 1.6)
+        p.drawEllipse(QPointF(4 + sway, -73), 1.6, 1.6)
+
+        # Нос-морковка
+        p.setBrush(QColor(245, 130, 32, 245))
+        carrot = QPolygonF([
+            QPointF(sway, -70),
+            QPointF(sway + 11, -68.5),
+            QPointF(sway, -67),
+        ])
+        p.drawPolygon(carrot)
+
+        # Ведёрко на голове
+        p.save()
+        p.translate(sway, -81)
+        p.rotate(-8)
+        hat_grad = QLinearGradient(-8, -12, 8, 0)
+        hat_grad.setColorAt(0.0, QColor(90, 105, 125, 240))
+        hat_grad.setColorAt(1.0, QColor(50, 60, 75, 240))
+        p.setBrush(hat_grad)
+        bucket = QPolygonF([
+            QPointF(-6.5, -12),
+            QPointF(6.5, -12),
+            QPointF(8.5, 0),
+            QPointF(-8.5, 0),
+        ])
+        p.drawPolygon(bucket)
+        p.restore()
+
+        p.restore()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+
+        for x, y, r, _, phase, detailed in self.flakes:
+            if detailed:
+                self._draw_snowflake(p, x, y, r + 1.5, self._phase * 0.4 + phase)
+            else:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 185))
+                p.drawEllipse(QPointF(x, y), r * 0.65, r * 0.65)
+
+        self._draw_snowman(p)
 
 
 class ColorSticker(QLabel):
