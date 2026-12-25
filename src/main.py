@@ -4,12 +4,19 @@ import random
 import sys
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QLinearGradient,
+    QPainter,
+    QPalette,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QDoubleSpinBox,
-    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -39,7 +46,7 @@ from scripts.color_math import (
 from scripts.logger import log
 from scripts.settings import CONFIG, LANG
 from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel
-from scripts.widgets.controls import CheckBox, Segmented, Slider, Swatch, button, card
+from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card
 
 
 class Main(QWidget):
@@ -57,6 +64,10 @@ class Main(QWidget):
         self.ui_colors = None
         self.history = [self.color]
         self.wave = None
+        self._bg_cache = None
+        self._bg_cache_key = None
+        self._last_qss_theme = None
+
         self.anim = QVariantAnimation(
             self,
             duration=420,
@@ -90,8 +101,9 @@ class Main(QWidget):
         middle.addWidget(self.big, alignment=Qt.AlignHCenter)
         middle.addWidget(self.status)
         middle.addStretch()
-        picked = QFrame(objectName="card")
-        row = QHBoxLayout(picked)
+
+        self.picked_card = CardFrame(self)
+        row = QHBoxLayout(self.picked_card)
         self.chosen = QLabel()
         self.chosen.setFixedSize(36, 36)
         self.chosen_code = QLineEdit(readOnly=True)
@@ -104,14 +116,14 @@ class Main(QWidget):
             button(LANG["btn_apply"], lambda: self.apply(self.selected), True),
         ):
             row.addWidget(widget)
-        middle.addWidget(picked, alignment=Qt.AlignHCenter)
+        middle.addWidget(self.picked_card, alignment=Qt.AlignHCenter)
         layout.addLayout(middle, 1)
 
         self.right = card(self, 430)
         self.build_right(QVBoxLayout(self.right))
         layout.addWidget(self.right)
         QApplication.instance().installEventFilter(self)
-        self.refresh()
+        self.refresh(force_qss=True)
         self.setFocus()
         log.info(f"Приложение запущено. Стартовый цвет: {to_hex(self.color)}")
 
@@ -301,17 +313,23 @@ class Main(QWidget):
                 self.generate(self.mapFromGlobal(QCursor.pos()))
 
     def start_wave(self, color, origin=None):
-        self.wave = [color, origin or self.rect().center(), 0.0]
+        self.wave = [self.color, color, origin or self.rect().center(), 0.0]
         self.anim.start()
 
     def wave_step(self, value):
-        if self.wave:
-            self.wave[2] = value
-            self.update()
+        if not self.wave:
+            return
+        start_col, target_col, _, _ = self.wave
+        self.wave[3] = value
+        current = mix(start_col, target_col, value)
+        self.set_base_color(current)
+        # Обновляем тему и элементы без тяжёлого парсинга QSS на каждом кадре
+        self.refresh(editor=False, tools=True, force_qss=False)
 
     def wave_end(self):
-        color, self.wave = self.wave[0], None
-        self.apply(color)
+        _, target_col, _, _ = self.wave
+        self.wave = None
+        self.apply(target_col)
 
     def set_base_color(self, color):
         self.color = self.selected = color
@@ -325,7 +343,7 @@ class Main(QWidget):
         self.set_base_color(color)
         self.history = [color] + [c for c in self.history if c != color][:9]
         log.info(f"Применён основной цвет: {to_hex(color)}")
-        self.refresh()
+        self.refresh(force_qss=True)
 
     def enter_hex(self):
         text = self.hex.text().strip().lstrip("#")
@@ -374,7 +392,7 @@ class Main(QWidget):
 
         if self.active_swatch is None:
             self.set_base_color(color)
-            self.refresh(editor=False)
+            self.refresh(editor=False, force_qss=False)
             return
 
         self.selected = color
@@ -399,7 +417,7 @@ class Main(QWidget):
         elif swatch.kind == "history" and swatch.index < len(self.history):
             self.history[swatch.index] = color
 
-        self.refresh(editor=False, tools=False)
+        self.refresh(editor=False, tools=False, force_qss=False)
         self.gamut.setText(LANG["gamut_clipped"] if clipped else "")
 
     def copy(self, text):
@@ -443,35 +461,73 @@ class Main(QWidget):
         ink = mix(self.color, black if light else white, 0.84 if light else 0.93)
         return panel, ink, mix(panel, ink, 0.68), mix(panel, ink, 0.18)
 
-    def refresh(self, editor=True, tools=True):
-        panel, ink, muted, track = map(to_hex, self.theme())
-        self.setStyleSheet(
-            f"""
-            QWidget {{ color:{ink}; font-size:13px }}
-            #card, QMessageBox {{ background:{panel}; border-radius:5px }}
-            #page, QScrollArea, QTabWidget::pane {{ background:transparent; border:0 }}
-            #muted {{ color:{muted} }}
-            #target_badge {{
-                background:{track};
-                color:{ink};
-                border-radius:5px;
-                padding:5px 8px;
-                font-size:12px;
-                font-weight:bold;
-            }}
-            #hex {{ font-size:28px; font-weight:bold }}
-            QLineEdit, QDoubleSpinBox, QPushButton {{
-                background:{track}; border:0; border-radius:5px; padding:7px }}
-            QPushButton:hover {{ border:1px solid {muted} }}
-            QPushButton[primary="true"], QPushButton[chip="true"]:checked {{
-                background:{ink}; color:{panel}; font-weight:bold }}
-            QPushButton[chip="true"] {{ font-size:12px }}
-            QTabBar::tab {{ padding:8px 18px; border-radius:5px; margin-right:4px }}
-            QTabBar::tab:selected {{ background:{track} }}
-            QScrollBar:vertical {{ width:6px; background:transparent }}
-            QScrollBar::handle:vertical {{ background:{track}; border-radius:3px }}
-            QScrollBar::add-line, QScrollBar::sub-line {{ height:0 }}"""
+    def _apply_fast_theme(self, panel_rgb, ink_rgb, muted_rgb, track_rgb, force_qss=False):
+        """Быстрое обновление темы через QPalette и CardFrame без перепарсинга CSS на каждом кадре."""
+        self.left.setBgColor(panel_rgb)
+        self.right.setBgColor(panel_rgb)
+        self.picked_card.setBgColor(panel_rgb)
+
+        pal = self.palette()
+        ink_q = QColor(*ink_rgb)
+        panel_q = QColor(*panel_rgb)
+        track_q = QColor(*track_rgb)
+        muted_q = QColor(*muted_rgb)
+
+        pal.setColor(QPalette.Window, panel_q)
+        pal.setColor(QPalette.WindowText, ink_q)
+        pal.setColor(QPalette.Base, track_q)
+        pal.setColor(QPalette.AlternateBase, panel_q)
+        pal.setColor(QPalette.Text, ink_q)
+        pal.setColor(QPalette.Button, track_q)
+        pal.setColor(QPalette.ButtonText, ink_q)
+        pal.setColor(QPalette.PlaceholderText, muted_q)
+        self.setPalette(pal)
+
+        # Обновляем палитру дочерних виджетов без пересчёта layout
+        for w in self.findChildren(QWidget):
+            if not isinstance(w, Swatch):
+                w.setPalette(pal)
+
+        # QSS обновляем только когда цвет сменился достаточно сильно или при force_qss
+        theme_key = (
+            panel_rgb[0] // 8, panel_rgb[1] // 8, panel_rgb[2] // 8,
+            ink_rgb[0] // 8, ink_rgb[1] // 8, ink_rgb[2] // 8,
         )
+        if force_qss or theme_key != self._last_qss_theme:
+            self._last_qss_theme = theme_key
+            panel, ink, muted, track = map(to_hex, (panel_rgb, ink_rgb, muted_rgb, track_rgb))
+            self.setStyleSheet(
+                f"""
+                QWidget {{ color:{ink}; font-size:13px }}
+                QMessageBox {{ background:{panel}; border-radius:5px }}
+                #page, QScrollArea, QTabWidget::pane {{ background:transparent; border:0 }}
+                #muted {{ color:{muted} }}
+                #target_badge {{
+                    background:{track};
+                    color:{ink};
+                    border-radius:5px;
+                    padding:5px 8px;
+                    font-size:12px;
+                    font-weight:bold;
+                }}
+                #hex {{ font-size:28px; font-weight:bold }}
+                QLineEdit, QDoubleSpinBox, QPushButton {{
+                    background:{track}; border:0; border-radius:5px; padding:7px }}
+                QPushButton:hover {{ border:1px solid {muted} }}
+                QPushButton[primary="true"], QPushButton[chip="true"]:checked {{
+                    background:{ink}; color:{panel}; font-weight:bold }}
+                QPushButton[chip="true"] {{ font-size:12px }}
+                QTabBar::tab {{ padding:8px 18px; border-radius:5px; margin-right:4px }}
+                QTabBar::tab:selected {{ background:{track} }}
+                QScrollBar:vertical {{ width:6px; background:transparent }}
+                QScrollBar::handle:vertical {{ background:{track}; border-radius:3px }}
+                QScrollBar::add-line, QScrollBar::sub-line {{ height:0 }}"""
+            )
+
+    def refresh(self, editor=True, tools=True, force_qss=False):
+        panel_rgb, ink_rgb, muted_rgb, track_rgb = self.theme()
+        self._apply_fast_theme(panel_rgb, ink_rgb, muted_rgb, track_rgb, force_qss=force_qss)
+
         if not self.hex.hasFocus():
             self.hex.setText(to_hex(self.selected))
         self.rgb.setText("RGB {}, {}, {}".format(*self.selected))
@@ -621,8 +677,14 @@ class Main(QWidget):
             self.ui.update()
             self.update_ui_labels()
 
-    def paintEvent(self, _):
-        p = QPainter(self)
+    def _get_bg_pixmap(self):
+        """Кэширует сложный градиент фона в QPixmap, чтобы не пересчитывать на каждом кадре."""
+        key = (self.width(), self.height(), self.color)
+        if self._bg_cache is not None and self._bg_cache_key == key:
+            return self._bg_cache
+
+        pix = QPixmap(self.size())
+        p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
         base = QColor(*self.color)
         gradient = QLinearGradient(0, 0, self.width(), self.height())
@@ -631,7 +693,7 @@ class Main(QWidget):
         gradient.setColorAt(0.55, base)
         gradient.setColorAt(0.80, QColor(*mix(self.color, (0, 0, 0), 0.30)))
         gradient.setColorAt(1.0, QColor(*mix(self.color, (0, 0, 0), 0.46)))
-        p.fillRect(self.rect(), gradient)
+        p.fillRect(pix.rect(), gradient)
 
         for x, y, radius, target, strength in (
             (0.16, 0.18, 0.72, (255, 255, 255), 0.36),
@@ -648,13 +710,25 @@ class Main(QWidget):
             edge.setAlpha(0)
             glow.setColorAt(0, tint)
             glow.setColorAt(1, edge)
-            p.fillRect(self.rect(), glow)
+            p.fillRect(pix.rect(), glow)
+
+        p.end()
+        self._bg_cache = pix
+        self._bg_cache_key = key
+        return pix
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._get_bg_pixmap())
 
         if self.wave:
-            color, origin, t = self.wave
+            p.setRenderHint(QPainter.Antialiasing)
+            _, color, origin, t = self.wave
             radius = math.hypot(self.width(), self.height()) * t
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(*color))
+            wave_color = QColor(*color)
+            wave_color.setAlpha(int(170 * (1.0 - t * 0.55)))
+            p.setBrush(wave_color)
             p.drawEllipse(QPointF(origin), radius, radius)
 
     def mousePressEvent(self, e):

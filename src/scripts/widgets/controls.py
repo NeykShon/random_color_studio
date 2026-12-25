@@ -23,8 +23,28 @@ def button(text, slot, primary=False):
     return b
 
 
+class CardFrame(QFrame):
+    """Панель с быстрой перерисовкой фона через QPainter без CSS-каскада."""
+    def __init__(self, parent=None):
+        super().__init__(parent, objectName="card")
+        self._bg = QColor("#FFFFFF")
+
+    def setBgColor(self, color):
+        c = QColor(*color)
+        if self._bg != c:
+            self._bg = c
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self._bg)
+        p.drawRoundedRect(QRectF(self.rect()), 5, 5)
+
+
 def card(parent, width):
-    frame = QFrame(parent, objectName="card")
+    frame = CardFrame(parent)
     frame.setFixedWidth(width)
     shadow = QGraphicsDropShadowEffect(blurRadius=48, xOffset=0, yOffset=12)
     shadow.setColor(QColor(0, 0, 0, 110))
