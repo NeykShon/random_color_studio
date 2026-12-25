@@ -124,6 +124,11 @@ class Main(QWidget):
         box.addWidget(self.hex)
         self.rgb = QLabel(objectName="muted")
         box.addWidget(self.rgb)
+
+        self.editing_target = QLabel(objectName="target_badge")
+        self.editing_target.setWordWrap(True)
+        box.addWidget(self.editing_target)
+
         self.new = button(LANG["btn_new_color"], lambda: None, True)
         self.new.pressed.connect(lambda: self.hold.start())
         self.new.released.connect(self.release_new)
@@ -249,6 +254,31 @@ class Main(QWidget):
         v.addLayout(grid)
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
+
+    def active_target_text(self):
+        swatch = self.active_swatch
+        if swatch is None:
+            return "Редактируется: Основной цвет"
+        if swatch.kind == "ui":
+            role_name = LANG["ui_roles"][swatch.index]
+            return f"Редактируется: Интерфейс — {role_name}"
+        if swatch.kind == "harmony":
+            harmony_name = LANG["harmonies"][self.harmony.currentIndex()]
+            return f"Редактируется: {harmony_name} — Цвет #{swatch.index + 1}"
+        if swatch.kind == "shade":
+            col_idx = swatch.index // 10
+            step = swatch.index % 10
+            shade_name = LANG["shades"][col_idx]
+            return f"Редактируется: {shade_name} ({step * 10}%)"
+        if swatch.kind == "history":
+            return f"Редактируется: История — #{swatch.index + 1}"
+        return "Редактируется: Выбранный оттенок"
+
+    def update_target_indicator(self):
+        self.editing_target.setText(self.active_target_text())
+        self.big.setLifted(self.active_swatch is None)
+        for item in self.findChildren(Swatch):
+            item.sync_active_state()
 
     def generate(self, origin=None):
         if self.wave:
@@ -421,6 +451,14 @@ class Main(QWidget):
             #card, QMessageBox {{ background:{panel}; border-radius:5px }}
             #page, QScrollArea, QTabWidget::pane {{ background:transparent; border:0 }}
             #muted {{ color:{muted} }}
+            #target_badge {{
+                background:{track};
+                color:{ink};
+                border-radius:5px;
+                padding:5px 8px;
+                font-size:12px;
+                font-weight:bold;
+            }}
             #hex {{ font-size:28px; font-weight:bold }}
             QLineEdit, QDoubleSpinBox, QPushButton {{
                 background:{track}; border:0; border-radius:5px; padding:7px }}
@@ -451,6 +489,7 @@ class Main(QWidget):
             self.sync_oklch()
         if tools:
             self.sync_tools()
+        self.update_target_indicator()
         self.show_selected()
         self.update()
 
@@ -587,17 +626,17 @@ class Main(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         base = QColor(*self.color)
         gradient = QLinearGradient(0, 0, self.width(), self.height())
-        gradient.setColorAt(0.0, QColor(*mix(self.color, (255, 255, 255), 0.24)))
-        gradient.setColorAt(0.28, QColor(*mix(self.color, (255, 255, 255), 0.06)))
-        gradient.setColorAt(0.58, base)
-        gradient.setColorAt(0.82, QColor(*mix(self.color, (0, 0, 0), 0.16)))
-        gradient.setColorAt(1.0, QColor(*mix(self.color, (255, 255, 255), 0.16)))
+        gradient.setColorAt(0.0, QColor(*mix(self.color, (255, 255, 255), 0.42)))
+        gradient.setColorAt(0.26, QColor(*mix(self.color, (255, 255, 255), 0.14)))
+        gradient.setColorAt(0.55, base)
+        gradient.setColorAt(0.80, QColor(*mix(self.color, (0, 0, 0), 0.30)))
+        gradient.setColorAt(1.0, QColor(*mix(self.color, (0, 0, 0), 0.46)))
         p.fillRect(self.rect(), gradient)
 
         for x, y, radius, target, strength in (
-            (0.18, 0.22, 0.78, (255, 255, 255), 0.22),
-            (0.82, 0.76, 0.86, (0, 0, 0), 0.20),
-            (0.72, 0.12, 0.62, (255, 255, 255), 0.12),
+            (0.16, 0.18, 0.72, (255, 255, 255), 0.36),
+            (0.84, 0.80, 0.82, (0, 0, 0), 0.38),
+            (0.76, 0.14, 0.56, (255, 255, 255), 0.22),
         ):
             glow = QRadialGradient(
                 self.width() * x,
@@ -631,6 +670,7 @@ class Main(QWidget):
         self.sync_editor()
         for item in self.findChildren(Swatch):
             item.set(item.color)
+        self.update_target_indicator()
         self.show_selected()
 
     def show_selected(self):

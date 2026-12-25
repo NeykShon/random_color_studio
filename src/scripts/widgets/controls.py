@@ -1,5 +1,5 @@
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -37,21 +37,106 @@ class Swatch(QPushButton):
     def __init__(self, app, height=40):
         super().__init__()
         self.app, self.color = app, (0, 0, 0)
-        self.setMinimumSize(20, height)
+        self._hover = False
+        self._lift = 0.0
+        self._anim = QVariantAnimation(
+            self,
+            duration=160,
+            easingCurve=QEasingCurve.OutCubic,
+        )
+        self._anim.valueChanged.connect(self._on_anim)
+        self.setMinimumSize(20, height + 4)
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.kind, self.index = None, None
         self.clicked.connect(lambda _=False: app.select(self.color, self))
 
+    def _on_anim(self, val):
+        self._lift = float(val)
+        self.update()
+
+    def sync_active_state(self):
+        target = 1.0 if self is self.app.active_swatch else 0.0
+        if self._anim.endValue() != target:
+            self._anim.stop()
+            self._anim.setStartValue(self._lift)
+            self._anim.setEndValue(target)
+            self._anim.start()
+
     def set(self, color):
         self.color = color
-        ink = "#000" if luminance(color) > .18 else "#fff"
-        edge_color = to_hex(self.app.theme()[1])
-        edge = (f"2px solid {edge_color}" if self is self.app.active_swatch
-                else "1px solid rgba(128,128,128,90)")
         self.setText(to_hex(color))
-        self.setStyleSheet(f"background:{to_hex(color)};color:{ink};border:{edge};"
-                           "border-radius:5px;padding:0;font-size:11px")
+        self.sync_active_state()
+        self.update()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+
+        t = self._lift
+        lift_y = 3.5 * t
+        rect = QRectF(1.0, 4.0 - lift_y, self.width() - 2.0, self.height() - 5.0)
+
+        if t > 0.01:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, int(65 * t)))
+            p.drawRoundedRect(rect.translated(0, 2.5 * t + 1.0), 5, 5)
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(*self.color))
+        p.drawRoundedRect(rect, 5, 5)
+
+        if t > 0.01:
+            clip_path = QPainterPath()
+            clip_path.addRoundedRect(rect, 5, 5)
+            p.save()
+            p.setClipPath(clip_path)
+
+            gloss = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            gloss.setColorAt(0.0, QColor(255, 255, 255, int(115 * t)))
+            gloss.setColorAt(0.45, QColor(255, 255, 255, int(35 * t)))
+            gloss.setColorAt(0.55, QColor(255, 255, 255, 0))
+            gloss.setColorAt(1.0, QColor(255, 255, 255, int(20 * t)))
+            p.setBrush(gloss)
+            p.drawRect(rect)
+
+            p.setPen(QPen(QColor(255, 255, 255, int(170 * t)), 1.2))
+            p.drawLine(
+                QPointF(rect.left() + 4, rect.top() + 0.8),
+                QPointF(rect.right() - 4, rect.top() + 0.8),
+            )
+            p.restore()
+
+        if t > 0.5:
+            edge_color = QColor(*self.app.theme()[1])
+            p.setPen(QPen(edge_color, 1.8))
+        elif self._hover:
+            edge_color = QColor(*self.app.theme()[1])
+            edge_color.setAlpha(150)
+            p.setPen(QPen(edge_color, 1.3))
+        else:
+            p.setPen(QPen(QColor(128, 128, 128, 90), 1.0))
+
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(rect, 5, 5)
+
+        ink = QColor("#000" if luminance(self.color) > .18 else "#fff")
+        p.setPen(ink)
+        font = p.font()
+        font.setPixelSize(11)
+        font.setBold(t > 0.5)
+        p.setFont(font)
+        p.drawText(rect, Qt.AlignCenter, self.text())
 
     def mousePressEvent(self, e):
         if e.button() == Qt.RightButton:

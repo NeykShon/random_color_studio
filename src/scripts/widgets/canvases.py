@@ -1,11 +1,11 @@
 import math
 import random
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QWidget
 
-from scripts.color_math import RGB_HUE, RYB, from_hsv, interp, luminance, to_hex
+from scripts.color_math import RGB_HUE, RYB, from_hsv, interp, luminance, mix, to_hex
 from scripts.geometry import clip
 from scripts.settings import LANG
 
@@ -149,13 +149,34 @@ class Mosaic(QWidget):
 
 
 class ColorSticker(QLabel):
-    """Большая наклонённая карточка основного цвета."""
+    """Большая наклонённая карточка основного цвета с анимацией поднятия и замятышем."""
     def __init__(self):
         super().__init__()
         self.color = (0, 0, 0)
-        self.setFixedSize(280, 280)
+        self.lifted = True
+        self._lift = 1.0
+        self._anim = QVariantAnimation(
+            self,
+            duration=220,
+            easingCurve=QEasingCurve.OutCubic,
+        )
+        self._anim.valueChanged.connect(self._set_lift_value)
+        self.setFixedSize(296, 296)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(LANG["sticker_tooltip"])
+
+    def _set_lift_value(self, value):
+        self._lift = float(value)
+        self.update()
+
+    def setLifted(self, state):
+        if self.lifted == state:
+            return
+        self.lifted = state
+        self._anim.stop()
+        self._anim.setStartValue(self._lift)
+        self._anim.setEndValue(1.0 if state else 0.0)
+        self._anim.start()
 
     def setColor(self, color):
         self.color = color
@@ -164,17 +185,81 @@ class ColorSticker(QLabel):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.translate(self.width() / 2, self.height() / 2)
-        p.rotate(-5)
+        t = self._lift
+
+        p.translate(self.width() / 2 - 4 * t, self.height() / 2 - 7 * t)
+        p.rotate(-5 + 1.5 * t)
+        scale = 1.0 + 0.03 * t
+        p.scale(scale, scale)
 
         rect = QRectF(-112, -112, 224, 224)
+        outer = rect.adjusted(-5, -5, 5, 5)
+        fold = 36.0 * t
+
+        def sticker_path(box, cut):
+            path = QPainterPath()
+            r = 5.0
+            left, top, right, bottom = box.left(), box.top(), box.right(), box.bottom()
+            if cut <= 0.5:
+                path.addRoundedRect(box, r, r)
+                return path
+            path.moveTo(left + r, top)
+            path.lineTo(right - r, top)
+            path.quadTo(right, top, right, top + r)
+            path.lineTo(right, bottom - cut)
+            path.lineTo(right - cut, bottom)
+            path.lineTo(left + r, bottom)
+            path.quadTo(left, bottom, left, bottom - r)
+            path.lineTo(left, top + r)
+            path.quadTo(left, top, left + r, top)
+            path.closeSubpath()
+            return path
+
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 55))
-        p.drawRoundedRect(rect.translated(5, 9), 5, 5)
-        p.setBrush(QColor(255, 255, 255, 235))
-        p.drawRoundedRect(rect.adjusted(-5, -5, 5, 5), 5, 5)
+        shadow_offset_x = 4 + 8 * t
+        shadow_offset_y = 6 + 12 * t
+        p.save()
+        p.translate(shadow_offset_x, shadow_offset_y)
+        p.setBrush(QColor(0, 0, 0, int(45 + 35 * t)))
+        p.drawPath(sticker_path(outer, fold))
+        p.restore()
+
+        p.setBrush(QColor(255, 255, 255, 240))
+        p.drawPath(sticker_path(outer, fold))
+
+        p.save()
+        p.setClipPath(sticker_path(outer, fold))
         p.setBrush(QColor(*self.color))
         p.drawRoundedRect(rect, 3, 3)
+        p.restore()
+
+        if fold > 0.5:
+            right, bottom = outer.right(), outer.bottom()
+            p1 = QPointF(right, bottom - fold)
+            p2 = QPointF(right - fold, bottom)
+            tip = QPointF(right - fold * 0.88, bottom - fold * 0.88)
+
+            under_shadow = QPolygonF([
+                p1,
+                p2,
+                QPointF(tip.x() - 4 * t, tip.y() + 4 * t),
+            ])
+            p.setBrush(QColor(0, 0, 0, int(55 * t)))
+            p.drawPolygon(under_shadow)
+
+            flap = QPolygonF([p1, tip, p2])
+            flap_grad = QLinearGradient(
+                tip,
+                QPointF((p1.x() + p2.x()) / 2, (p1.y() + p2.y()) / 2),
+            )
+            back_light = mix(self.color, (255, 255, 255), 0.88)
+            back_shade = mix(self.color, (210, 210, 215), 0.72)
+            flap_grad.setColorAt(0.0, QColor(*back_light))
+            flap_grad.setColorAt(1.0, QColor(*back_shade))
+            p.setBrush(flap_grad)
+            p.setPen(QPen(QColor(0, 0, 0, 35), 0.8))
+            p.drawPolygon(flap)
+            p.setPen(Qt.NoPen)
 
         ink = QColor("#000000" if luminance(self.color) > .18 else "#FFFFFF")
         p.setPen(ink)
