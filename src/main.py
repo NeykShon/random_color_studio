@@ -53,7 +53,7 @@ from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swa
 from scripts.widgets.picker import ColorPicker
 from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
 from scripts.widgets.toolbox import Toolbox
-from scripts.tools import NAMES
+from scripts.tools import NAMES, fix_contrast
 from scripts.settings import DATA_DIR
 
 
@@ -65,7 +65,7 @@ def is_winter_holiday(today=None):
 class Main(QWidget):
     def __init__(self):
         super().__init__()
-        self.winter = self.picker = None  # resizeEvent может прийти раньше, чем они созданы
+        self.winter = self.picker = self.toolbox = None  # resizeEvent может прийти раньше, чем они созданы
         self.setWindowTitle(LANG["app_name"])
         self.resize(1280, 780)
         self.setMinimumSize(1040, 600)
@@ -152,6 +152,7 @@ class Main(QWidget):
             log.info("Активирована новогодняя пасхалка: снежинки и снеговик")
 
         self.picker = ColorPicker(self, LANG["picker_title"])
+        self.toolbox = Toolbox(self)
 
         QApplication.instance().installEventFilter(self)
         self.load_state()
@@ -168,6 +169,8 @@ class Main(QWidget):
         super().resizeEvent(e)
         if self.picker:
             self.place_picker()
+        if self.toolbox:
+            self.place_tools()
         if self.winter:
             self.winter.setGeometry(self.rect())
             self.winter.raise_()
@@ -320,6 +323,7 @@ class Main(QWidget):
             grid.addWidget(s, i // 3 * 2 + 1, i % 3)
             self.roles.append((s, label, name))
         v.addLayout(grid)
+        v.addWidget(button(LANG["fix_ui"], self.fix_ui_contrast, True))
         v.addWidget(button(LANG["lock"], self.toggle_lock))
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
@@ -349,6 +353,8 @@ class Main(QWidget):
         for item in self.findChildren(Swatch):
             item.sync_active_state()
         self.picker.sync()
+        if self.toolbox:
+            self.toolbox.sync()
 
     def generate(self, origin=None):
         if self.wave:
@@ -535,10 +541,36 @@ class Main(QWidget):
         self.update_ui_labels()
 
     def open_tools(self):
-        self.picker.hide()
-        dialog = Toolbox(self)
-        dialog.exec()
-        dialog.deleteLater()
+        self.toolbox.setVisible(self.toolbox.isHidden())
+        if self.toolbox.isVisible():
+            self.place_tools()
+            ui = self.ui_palette()
+            self.toolbox.fg.setText(to_hex(ui[2]))
+            self.toolbox.bg.setText(to_hex(ui[1]))
+            self.toolbox.raise_()
+            self.toolbox.sync()
+        self.place_picker()
+        self.picker.raise_()
+        if self.winter:
+            self.winter.raise_()
+
+    def place_tools(self):
+        area = self.left.geometry()
+        self.toolbox.setFixedHeight(min(580, area.height()))
+        self.toolbox.move(area.right() + 13, area.top())
+
+    def fix_ui_contrast(self):
+        """Подгоняет «Текст» и «Вторичный» под AA на «Поверхности»."""
+        colors = self.ui_palette()
+        passed = True
+        for i in (2, 3):
+            if i not in self.locked:
+                self.ui_overrides[i] = colors[i] = fix_contrast(colors[i], colors[1])
+            passed = passed and contrast(colors[i], colors[1]) >= 4.5
+        if self.active_swatch is not None and self.active_swatch.kind == "ui":
+            self.selected = colors[self.active_swatch.index]
+        self.refresh()
+        self.toast(LANG["ui_fixed" if passed else "ui_locked"])
 
     def load_favorite(self, item):
         colors = [tuple(c) for c in item["colors"]]
@@ -667,7 +699,10 @@ class Main(QWidget):
     def place_picker(self):
         """Ставит палитру рядом с левой панелью."""
         area = self.left.geometry()
-        self.picker.move(area.right() + 13, area.top())
+        # при открытых инструментах палитра встаёт на правую панель, чтобы видеть оба окна
+        busy = self.toolbox is not None and not self.toolbox.isHidden()
+        x = self.width() - self.picker.width() - 24 if busy else area.right() + 13
+        self.picker.move(x, area.top())
 
     def copy(self, text):
         QApplication.clipboard().setText(text)
@@ -717,6 +752,8 @@ class Main(QWidget):
         self.right.setBgColor(panel_rgb)
         self.picked_card.setBgColor(panel_rgb)
         self.picker.setBgColor(panel_rgb)
+        if self.toolbox:
+            self.toolbox.setBgColor(panel_rgb)
 
         pal = self.palette()
         ink_q = QColor(*ink_rgb)
@@ -1020,6 +1057,7 @@ class Main(QWidget):
                 focus.clearFocus()
             self.setFocus()
             self.picker.hide()
+            self.toolbox.hide()
             self.escape()
         elif isinstance(focus, (QLineEdit, QDoubleSpinBox)):
             return False
