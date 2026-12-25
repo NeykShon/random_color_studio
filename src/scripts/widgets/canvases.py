@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QLabel, QWidget
 
 from scripts.color_math import RGB_HUE, RYB, from_hsv, interp, luminance, mix, to_hex
 from scripts.geometry import clip
-from scripts.settings import LANG
+from scripts.settings import LANG, PREFS
 
 
 class UIPreview(QWidget):
@@ -355,6 +355,9 @@ class ColorSticker(QLabel):
             return
         self.lifted = state
         self._anim.stop()
+        if not PREFS["animations"]:
+            self._set_lift_value(1.0 if state else 0.0)
+            return
         self._anim.setStartValue(self._lift)
         self._anim.setEndValue(1.0 if state else 0.0)
         self._anim.start()

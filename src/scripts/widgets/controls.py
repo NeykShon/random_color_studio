@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from scripts.color_math import luminance, to_hex
+from scripts.settings import PREFS
 
 
 def button(text, slot, primary=False):
@@ -69,6 +70,7 @@ class Swatch(QPushButton):
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.kind, self.index = None, None
+        self.font_px = 11
         self.clicked.connect(lambda _=False: app.select(self.color, self))
 
     def _on_anim(self, val):
@@ -79,6 +81,10 @@ class Swatch(QPushButton):
         target = 1.0 if self is self.app.active_swatch else 0.0
         if self._anim.endValue() != target:
             self._anim.stop()
+            if not PREFS["animations"]:
+                self._on_anim(target)
+                self._anim.setEndValue(target)
+                return
             self._anim.setStartValue(self._lift)
             self._anim.setEndValue(target)
             self._anim.start()
@@ -153,7 +159,7 @@ class Swatch(QPushButton):
         ink = QColor("#000" if luminance(self.color) > .18 else "#fff")
         p.setPen(ink)
         font = p.font()
-        font.setPixelSize(11)
+        font.setPixelSize(self.font_px)
         font.setBold(t > 0.5)
         p.setFont(font)
         p.drawText(rect, Qt.AlignCenter, self.text())

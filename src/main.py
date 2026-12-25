@@ -45,10 +45,11 @@ from scripts.color_math import (
     to_oklch,
 )
 from scripts.logger import log
-from scripts.settings import CONFIG, LANG
+from scripts.settings import CONFIG, LANG, PREFS, save_prefs
 from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel, WinterOverlay
 from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card
 from scripts.widgets.picker import ColorPicker
+from scripts.widgets.dialogs import ImageDialog, SettingsDialog
 
 
 def is_winter_holiday(today=None):
@@ -60,7 +61,7 @@ class Main(QWidget):
     def __init__(self):
         super().__init__()
         self.winter = self.picker = None  # resizeEvent может прийти раньше, чем они созданы
-        self.setWindowTitle(CONFIG["product_name"])
+        self.setWindowTitle(LANG["app_name"])
         self.resize(1280, 780)
         self.setMinimumSize(1040, 600)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -68,6 +69,7 @@ class Main(QWidget):
         self.active_swatch = None
         self.ui_overrides = {}
         self.harmony_overrides = {}
+        self.harmony_anchor = None  # от какого цвета построены гармонии
         self.shade_overrides = {}
         self.ui_colors = None
         self.history = [self.color]
@@ -133,9 +135,11 @@ class Main(QWidget):
 
         # Новогодний оверлей (активен с 20 декабря по 10 января)
         self.winter = None
-        if is_winter_holiday():
+        if PREFS["extras"] and is_winter_holiday():
             self.winter = WinterOverlay(self)
             self.winter.show()
+            if not PREFS["animations"]:
+                self.winter.timer.stop()
             self.winter.raise_()
             log.info("Активирована новогодняя пасхалка: снежинки и снеговик")
 
@@ -168,10 +172,13 @@ class Main(QWidget):
         self.editing_target.setWordWrap(True)
         box.addWidget(self.editing_target)
 
-        box.addWidget(button(LANG["btn_picker"], self.toggle_picker))
+        row = QHBoxLayout()
+        row.addWidget(button(LANG["btn_picker"], self.toggle_picker))
+        row.addWidget(button(LANG["btn_image"], self.open_image))
+        box.addLayout(row)
 
         self.new = button(LANG["btn_new_color"], lambda: None, True)
-        self.new.pressed.connect(lambda: self.hold.start())
+        self.new.pressed.connect(self.press_new)
         self.new.released.connect(self.release_new)
         box.addWidget(self.new)
         self.spread_label = QLabel()
@@ -228,6 +235,7 @@ class Main(QWidget):
         self.cells = [Swatch(self, 32) for _ in range(10)]
         for i, cell in enumerate(self.cells):
             cell.kind, cell.index = "history", i
+            cell.font_px = 10  # пять кодов в ряд
             grid.addWidget(cell, i // 5, i % 5)
         box.addLayout(grid)
         box.addWidget(
@@ -236,6 +244,7 @@ class Main(QWidget):
         box.addStretch()
         row = QHBoxLayout()
         row.addWidget(button(LANG["btn_panel"], self.toggle_right))
+        row.addWidget(button(LANG["btn_settings"], self.open_settings))
         row.addWidget(button(LANG["btn_about"], self.about))
         box.addLayout(row)
 
@@ -252,7 +261,7 @@ class Main(QWidget):
 
         v = page(LANG["tab_harmonies"])
         self.harmony = Segmented(
-            LANG["harmonies"], lambda: self.sync_tools(), 4
+            LANG["harmonies"], self.change_harmony, 4
         )
         self.wheel = Wheel()
         self.wheel.setMinimumHeight(220)
@@ -296,24 +305,24 @@ class Main(QWidget):
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
 
+    def change_harmony(self):
+        self.harmony_anchor = None
+        self.sync_tools()
+
     def active_target_text(self):
         swatch = self.active_swatch
         if swatch is None:
-            return "Редактируется: Основной цвет"
+            return LANG["edit_base"]
+        number = swatch.index + 1
         if swatch.kind == "ui":
-            role_name = LANG["ui_roles"][swatch.index]
-            return f"Редактируется: Интерфейс — {role_name}"
+            return LANG["edit_ui"].format(name=LANG["ui_roles"][swatch.index])
         if swatch.kind == "harmony":
-            harmony_name = LANG["harmonies"][self.harmony.currentIndex()]
-            return f"Редактируется: {harmony_name} — Цвет #{swatch.index + 1}"
+            name = LANG["harmonies"][self.harmony.currentIndex()]
+            return LANG["edit_harmony"].format(name=name, n=number)
         if swatch.kind == "shade":
-            col_idx = swatch.index // 10
-            step = swatch.index % 10
-            shade_name = LANG["shades"][col_idx]
-            return f"Редактируется: {shade_name} ({step * 10}%)"
-        if swatch.kind == "history":
-            return f"Редактируется: История — #{swatch.index + 1}"
-        return "Редактируется: Выбранный оттенок"
+            column, step = divmod(swatch.index, 10)
+            return LANG["edit_shade"].format(name=LANG["shades"][column], p=step * 10)
+        return LANG["edit_history"].format(n=number)
 
     def update_target_indicator(self):
         self.editing_target.setText(self.active_target_text())
@@ -338,13 +347,20 @@ class Main(QWidget):
             self.winter.wave_hello()
         self.start_wave(new_col, origin)
 
+    def press_new(self):
+        if PREFS["extras"]:
+            self.hold.start()
+
     def release_new(self):
-        if self.hold.isActive():
+        if self.hold.isActive() or not PREFS["extras"]:
             self.hold.stop()
             if self.new.underMouse():
                 self.generate(self.mapFromGlobal(QCursor.pos()))
 
     def start_wave(self, color, origin=None):
+        if not PREFS["animations"]:
+            self.apply(color)
+            return
         self.wave = [self.color, color, origin or self.rect().center(), 0.0]
         self.anim.start()
 
@@ -367,11 +383,20 @@ class Main(QWidget):
         self.active_swatch = None
         self.ui_overrides.clear()
         self.harmony_overrides.clear()
+        self.harmony_anchor = None
         self.shade_overrides.clear()
         self.ui_colors = None
 
     def apply(self, color):
+        # цвет из показанной гармонии не меняет саму гармонию и порядок в ней
+        keep = self.tabs.currentIndex() == 0 and any(
+            not s.isHidden() and tuple(s.color) == tuple(color) for s in self.chord)
+        anchor = self.harmony_anchor or self.color
+        overrides = dict(self.harmony_overrides)
         self.set_base_color(color)
+        if keep:
+            self.harmony_anchor = anchor
+            self.harmony_overrides.update(overrides)
         self.history = [color] + [c for c in self.history if c != color][:9]
         log.info(f"Применён основной цвет: {to_hex(color)}")
         self.refresh(force_qss=True)
@@ -457,6 +482,36 @@ class Main(QWidget):
 
         self.refresh(editor=editor, tools=False, force_qss=False)
 
+    def open_image(self):
+        self.picker.hide()
+        dialog = ImageDialog(self)
+        dialog.show()
+        dialog.open_file()
+        dialog.exec()
+        dialog.deleteLater()
+
+    def open_settings(self):
+        dialog = SettingsDialog(self)
+        if dialog.exec():
+            save_prefs(dialog.values())
+            QTimer.singleShot(0, self.rebuild)
+        dialog.deleteLater()
+
+    def rebuild(self):
+        """Пересоздаёт окно, чтобы применить настройки, сохраняя цвета."""
+        window = Main()
+        window.history = list(self.history)
+        window.set_base_color(self.color)
+        window.refresh(force_qss=True)
+        window.setGeometry(self.geometry())
+        QApplication.instance().removeEventFilter(self)
+        QApplication.instance().main_window = window
+        window.show()
+        if self.isMaximized():
+            window.showMaximized()
+        self.close()
+        self.deleteLater()
+
     def toggle_picker(self):
         self.picker.setVisible(self.picker.isHidden())
         if self.picker.isVisible():
@@ -486,7 +541,7 @@ class Main(QWidget):
         box.setTextFormat(Qt.RichText)
         box.setText(
             LANG["about_body"].format(
-                product_name=CONFIG["product_name"],
+                product_name=LANG["app_name"],
                 version=CONFIG["version"],
                 author=CONFIG["author"],
                 github_url=CONFIG["GITHUB_URL"],
@@ -552,6 +607,7 @@ class Main(QWidget):
                 f"""
                 QWidget {{ color:{ink}; font-size:13px }}
                 QMessageBox {{ background:{panel}; border-radius:5px }}
+                QDialog {{ background:{panel} }}
                 #page, QScrollArea, QTabWidget::pane {{ background:transparent; border:0 }}
                 #muted {{ color:{muted} }}
                 #target_badge {{
@@ -683,14 +739,15 @@ class Main(QWidget):
 
     def sync_tools(self):
         """Обновляет открытую вкладку, сохраняя пользовательские цвета элементов."""
-        hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.color))
         tab = self.tabs.currentIndex()
+        source = self.harmony_anchor if tab == 0 and self.harmony_anchor else self.color
+        hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in source))
         if tab == 0:
             base = interp(hue * 360, RGB_HUE, RYB)
             offsets = HARMONY_OFFSETS[self.harmony.currentIndex()]
             if offsets:
                 colors = [
-                    self.color
+                    source
                     if o == 0
                     else from_hsv(interp((base + o) % 360, RYB, RGB_HUE), s, v)
                     for o in offsets
@@ -699,9 +756,9 @@ class Main(QWidget):
                     ((base + o) % 360, c) for o, c in zip(offsets, colors)
                 ]
             else:
-                colors = [mix(self.color, (0, 0, 0), t) for t in (0.5, 0.25, 0)]
-                colors += [mix(self.color, (255, 255, 255), t) for t in (0.3, 0.6)]
-                self.wheel.points = [(base, self.color)]
+                colors = [mix(source, (0, 0, 0), t) for t in (0.5, 0.25, 0)]
+                colors += [mix(source, (255, 255, 255), t) for t in (0.3, 0.6)]
+                self.wheel.points = [(base, source)]
             for i, swatch in enumerate(self.chord):
                 swatch.setVisible(i < len(colors))
                 if i < len(colors):
@@ -830,6 +887,8 @@ class Main(QWidget):
             self.copy(to_hex(self.color))
         elif key == Qt.Key_S or native == 83:
             self.apply(self.color)
+        elif key == Qt.Key_I or native == 73:
+            self.open_image()
         elif key == Qt.Key_P or native == 80:
             self.toggle_picker()
         elif key == Qt.Key_D or native == 68:

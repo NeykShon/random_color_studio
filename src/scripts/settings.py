@@ -16,5 +16,29 @@ def load_lang(lang_code: str) -> dict:
         return json.load(f)
 
 
+PREFS_FILE = DATA_DIR / "user_settings.json"
+
+
+def load_prefs(default_lang: str) -> dict:
+    prefs = {"animations": True, "extras": True, "lang": default_lang}
+    try:
+        with open(PREFS_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        prefs.update({k: v for k, v in saved.items() if k in prefs})
+    except (OSError, ValueError, AttributeError):
+        pass  # файла нет или он повреждён: берём значения по умолчанию
+    return prefs
+
+
+def save_prefs(values: dict) -> None:
+    """Обновляет настройки и язык на месте: другие модули держат те же словари."""
+    PREFS.update(values)
+    LANG.clear()
+    LANG.update(load_lang(PREFS["lang"]))
+    with open(PREFS_FILE, "w", encoding="utf-8") as f:
+        json.dump(PREFS, f, indent=2)
+
+
 CONFIG = load_config()
-LANG = load_lang(CONFIG.get("default_lang", "ru_ru"))
+PREFS = load_prefs(CONFIG.get("default_lang", "ru_ru"))
+LANG = load_lang(PREFS["lang"])
