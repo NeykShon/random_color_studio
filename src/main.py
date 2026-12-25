@@ -1,0 +1,685 @@
+import colorsys
+import math
+import random
+import sys
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QRadialGradient
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QDoubleSpinBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from scripts.color_math import (
+    HARMONY_OFFSETS,
+    RGB_HUE,
+    RYB,
+    contrast,
+    from_hsv,
+    from_oklch,
+    interp,
+    luminance,
+    mix,
+    random_color,
+    rgb_of,
+    to_hex,
+    to_oklch,
+)
+from scripts.logger import log
+from scripts.settings import CONFIG, LANG
+from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel
+from scripts.widgets.controls import CheckBox, Segmented, Slider, Swatch, button, card
+
+
+class Main(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(CONFIG["product_name"])
+        self.resize(1280, 780)
+        self.setMinimumSize(1040, 600)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.color = self.selected = random_color(128)
+        self.active_swatch = None
+        self.ui_overrides = {}
+        self.harmony_overrides = {}
+        self.shade_overrides = {}
+        self.ui_colors = None
+        self.history = [self.color]
+        self.wave = None
+        self.anim = QVariantAnimation(
+            self,
+            duration=420,
+            startValue=0.0,
+            endValue=1.0,
+            easingCurve=QEasingCurve.OutCubic,
+        )
+        self.anim.valueChanged.connect(self.wave_step)
+        self.anim.finished.connect(self.wave_end)
+        self.hold = QTimer(self, singleShot=True, interval=CONFIG["hold_ms"])
+        self.hold.timeout.connect(self.show_mosaic)
+        self.mosaic = None
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        self.left = card(self, 340)
+        scroll = QScrollArea(widgetResizable=True)
+        scroll.setFocusPolicy(Qt.NoFocus)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget(objectName="page")
+        self.build_left(QVBoxLayout(inner))
+        scroll.setWidget(inner)
+        QVBoxLayout(self.left).addWidget(scroll)
+        layout.addWidget(self.left)
+
+        middle = QVBoxLayout()
+        middle.addStretch()
+        self.big = ColorSticker()
+        self.big.installEventFilter(self)
+        self.status = QLabel(alignment=Qt.AlignCenter)
+        middle.addWidget(self.big, alignment=Qt.AlignHCenter)
+        middle.addWidget(self.status)
+        middle.addStretch()
+        picked = QFrame(objectName="card")
+        row = QHBoxLayout(picked)
+        self.chosen = QLabel()
+        self.chosen.setFixedSize(36, 36)
+        self.chosen_code = QLineEdit(readOnly=True)
+        self.chosen_code.setFocusPolicy(Qt.NoFocus)
+        self.chosen_code.setFixedWidth(90)
+        for widget in (
+            self.chosen,
+            self.chosen_code,
+            button(LANG["btn_copy"], lambda: self.copy(to_hex(self.selected))),
+            button(LANG["btn_apply"], lambda: self.apply(self.selected), True),
+        ):
+            row.addWidget(widget)
+        middle.addWidget(picked, alignment=Qt.AlignHCenter)
+        layout.addLayout(middle, 1)
+
+        self.right = card(self, 430)
+        self.build_right(QVBoxLayout(self.right))
+        layout.addWidget(self.right)
+        QApplication.instance().installEventFilter(self)
+        self.refresh()
+        self.setFocus()
+        log.info(f"Приложение запущено. Стартовый цвет: {to_hex(self.color)}")
+
+    def build_left(self, box):
+        box.setContentsMargins(12, 12, 12, 12)
+        box.setSpacing(8)
+        self.hex = QLineEdit(objectName="hex", maxLength=7)
+        self.hex.setFocusPolicy(Qt.ClickFocus)
+        self.hex.returnPressed.connect(self.enter_hex)
+        box.addWidget(self.hex)
+        self.rgb = QLabel(objectName="muted")
+        box.addWidget(self.rgb)
+        self.new = button(LANG["btn_new_color"], lambda: None, True)
+        self.new.pressed.connect(lambda: self.hold.start())
+        self.new.released.connect(self.release_new)
+        box.addWidget(self.new)
+        self.spread_label = QLabel()
+        box.addWidget(self.spread_label)
+        self.spread = Slider(255)
+        self.spread.valueChanged.connect(
+            lambda v: self.spread_label.setText(LANG["spread_label"].format(v=v))
+        )
+        self.spread.setValue(128)
+        box.addWidget(self.spread)
+        self.randomize = CheckBox(LANG["chk_random_spread"])
+        self.randomize.setFocusPolicy(Qt.NoFocus)
+        self.randomize.toggled.connect(lambda on: self.spread.setDisabled(on))
+        box.addWidget(self.randomize)
+        box.addSpacing(14)
+        self.mode = Segmented(LANG["modes"], lambda: self.sync_editor(), 4)
+        box.addWidget(self.mode)
+        self.channels = []
+        for _ in range(3):
+            row = QHBoxLayout()
+            name, bar, value = QLabel(), Slider(255), QDoubleSpinBox()
+            name.setFixedWidth(14)
+            value.setFixedWidth(58)
+            value.setDecimals(0)
+            value.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            value.setAlignment(Qt.AlignCenter)
+            value.setFocusPolicy(Qt.ClickFocus)
+            bar.factor = 1
+            bar.valueChanged.connect(
+                lambda v, b=bar, f=value: f.setValue(v / b.factor)
+            )
+            value.valueChanged.connect(
+                lambda v, b=bar: b.setValue(round(v * b.factor))
+            )
+            value.valueChanged.connect(lambda _: self.edit())
+            for widget in (name, bar, value):
+                row.addWidget(widget)
+            box.addLayout(row)
+            self.channels.append((name, bar, value))
+        self.code = QLineEdit(readOnly=True, alignment=Qt.AlignCenter)
+        self.code.setFocusPolicy(Qt.NoFocus)
+        self.code_copy = button(
+            LANG["btn_copy"], lambda: self.copy(self.code.text())
+        )
+        row = QHBoxLayout()
+        row.addWidget(self.code)
+        row.addWidget(self.code_copy)
+        box.addLayout(row)
+        self.gamut = QLabel(objectName="muted", wordWrap=True)
+        box.addWidget(self.gamut)
+        box.addWidget(QLabel(LANG["history_label"]))
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self.cells = [Swatch(self, 32) for _ in range(10)]
+        for i, cell in enumerate(self.cells):
+            cell.kind, cell.index = "history", i
+            grid.addWidget(cell, i // 5, i % 5)
+        box.addLayout(grid)
+        box.addWidget(
+            button(LANG["btn_add_history"], lambda: self.apply(self.color))
+        )
+        box.addStretch()
+        row = QHBoxLayout()
+        row.addWidget(button(LANG["btn_panel"], self.toggle_right))
+        row.addWidget(button(LANG["btn_about"], self.about))
+        box.addLayout(row)
+
+    def build_right(self, box):
+        self.tabs = QTabWidget()
+        self.tabs.setFocusPolicy(Qt.NoFocus)
+        self.tabs.tabBar().setFocusPolicy(Qt.NoFocus)
+        box.addWidget(self.tabs)
+
+        def page(name):
+            widget = QWidget(objectName="page")
+            self.tabs.addTab(widget, name)
+            return QVBoxLayout(widget)
+
+        v = page(LANG["tab_harmonies"])
+        self.harmony = Segmented(
+            LANG["harmonies"], lambda: self.sync_tools(), 4
+        )
+        self.wheel = Wheel()
+        self.wheel.setMinimumHeight(220)
+        v.addWidget(self.harmony)
+        v.addWidget(self.wheel, 1)
+        row = QHBoxLayout()
+        self.chord = [Swatch(self, 52) for _ in range(5)]
+        for i, s in enumerate(self.chord):
+            s.kind, s.index = "harmony", i
+            row.addWidget(s)
+        v.addLayout(row)
+
+        v = page(LANG["tab_shades"])
+        grid = QGridLayout()
+        v.addLayout(grid)
+        v.addStretch()
+        self.shades = []
+        targets = list(
+            zip(LANG["shades"], ((255, 255, 255), (0, 0, 0), (128, 128, 128)))
+        )
+        for i, (name, target) in enumerate(targets):
+            grid.addWidget(QLabel(name, alignment=Qt.AlignCenter), 0, i)
+            for j in range(10):
+                s = Swatch(self, 32)
+                s.kind, s.index = "shade", len(self.shades)
+                grid.addWidget(s, j + 1, i)
+                self.shades.append((s, target, j * 0.1))
+
+        v = page(LANG["tab_ui"])
+        self.ui = UIPreview()
+        v.addWidget(self.ui, 1)
+        grid = QGridLayout()
+        self.roles = []
+        for i, name in enumerate(LANG["ui_roles"]):
+            label, s = QLabel(name), Swatch(self, 32)
+            s.kind, s.index = "ui", i
+            grid.addWidget(label, i // 3 * 2, i % 3)
+            grid.addWidget(s, i // 3 * 2 + 1, i % 3)
+            self.roles.append((s, label, name))
+        v.addLayout(grid)
+
+        self.tabs.currentChanged.connect(lambda _: self.sync_tools())
+
+    def generate(self, origin=None):
+        if self.wave:
+            return
+        spread = (
+            random.randint(0, 255)
+            if self.randomize.isChecked()
+            else self.spread.value()
+        )
+        if self.randomize.isChecked():
+            self.spread.setValue(spread)
+        new_col = random_color(spread)
+        log.info(f"Сгенерирован цвет {to_hex(new_col)} (разброс: {spread})")
+        self.start_wave(new_col, origin)
+
+    def release_new(self):
+        if self.hold.isActive():
+            self.hold.stop()
+            if self.new.underMouse():
+                self.generate(self.mapFromGlobal(QCursor.pos()))
+
+    def start_wave(self, color, origin=None):
+        self.wave = [color, origin or self.rect().center(), 0.0]
+        self.anim.start()
+
+    def wave_step(self, value):
+        if self.wave:
+            self.wave[2] = value
+            self.update()
+
+    def wave_end(self):
+        color, self.wave = self.wave[0], None
+        self.apply(color)
+
+    def set_base_color(self, color):
+        self.color = self.selected = color
+        self.active_swatch = None
+        self.ui_overrides.clear()
+        self.harmony_overrides.clear()
+        self.shade_overrides.clear()
+        self.ui_colors = None
+
+    def apply(self, color):
+        self.set_base_color(color)
+        self.history = [color] + [c for c in self.history if c != color][:9]
+        log.info(f"Применён основной цвет: {to_hex(color)}")
+        self.refresh()
+
+    def enter_hex(self):
+        text = self.hex.text().strip().lstrip("#")
+        if len(text) == 3:
+            text = "".join(ch * 2 for ch in text)
+        color = QColor("#" + text)
+        if len(text) == 6 and color.isValid() and not self.wave:
+            self.hex.clearFocus()
+            if self.active_swatch is None:
+                self.start_wave(rgb_of(color))
+            else:
+                self.set_active_color(rgb_of(color))
+        else:
+            self.toast(LANG["toast_invalid_hex"])
+
+    def set_active_color(self, color):
+        for (name, bar, spin), value in zip(
+            self.channels, self._values_for_mode(color)
+        ):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.edit()
+
+    def _values_for_mode(self, color):
+        mode, q = self.mode.currentIndex(), QColor(*color)
+        if mode == 0:
+            return color
+        if mode == 3:
+            L, C, H = to_oklch(color)
+            return (L * 100, C, H)
+        h, s, third = (q.getHsv() if mode == 1 else q.getHsl())[:3]
+        return (max(h, 0), s / 255 * 100, third / 255 * 100)
+
+    def edit(self):
+        a, b, c = (spin.value() for _, _, spin in self.channels)
+        mode = self.mode.currentIndex()
+        clipped = False
+        if mode == 0:
+            color = (round(a), round(b), round(c))
+        elif mode == 3:
+            color, clipped = from_oklch(a / 100, b, c)
+        else:
+            make = QColor.fromHsvF if mode == 1 else QColor.fromHslF
+            color = rgb_of(make(min(a / 360, 0.999), b / 100, c / 100))
+
+        if self.active_swatch is None:
+            self.set_base_color(color)
+            self.refresh(editor=False)
+            return
+
+        self.selected = color
+        swatch = self.active_swatch
+        swatch.set(color)
+        if swatch.kind == "ui":
+            self.ui_overrides[swatch.index] = color
+            self.ui_colors[swatch.index] = color
+            self.ui.colors = list(self.ui_colors)
+            self.ui.update()
+            self.update_ui_labels()
+        elif swatch.kind == "harmony":
+            self.harmony_overrides[
+                (self.harmony.currentIndex(), swatch.index)
+            ] = color
+            if swatch.index < len(self.wheel.points):
+                angle, _ = self.wheel.points[swatch.index]
+                self.wheel.points[swatch.index] = (angle, color)
+                self.wheel.update()
+        elif swatch.kind == "shade":
+            self.shade_overrides[swatch.index] = color
+        elif swatch.kind == "history" and swatch.index < len(self.history):
+            self.history[swatch.index] = color
+
+        self.refresh(editor=False, tools=False)
+        self.gamut.setText(LANG["gamut_clipped"] if clipped else "")
+
+    def copy(self, text):
+        QApplication.clipboard().setText(text)
+        self.toast(LANG["toast_copied"].format(text=text))
+
+    def toast(self, text):
+        self.status.setText(text)
+        QTimer.singleShot(2000, lambda: self.status.setText(""))
+
+    def about(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(LANG["about_title"])
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            LANG["about_body"].format(
+                product_name=CONFIG["product_name"],
+                version=CONFIG["version"],
+                author=CONFIG["author"],
+                github_url=CONFIG["GITHUB_URL"],
+            )
+        )
+        box.exec()
+
+    def toggle_right(self):
+        self.right.setVisible(self.right.isHidden())
+
+    def escape(self):
+        if self.mosaic and self.mosaic.isVisible():
+            self.mosaic.hide()
+
+    def show_mosaic(self):
+        log.info("Активирована пасхалка: Мозаика")
+        self.mosaic = Mosaic(self)
+        self.mosaic.show()
+
+    def theme(self):
+        white, black = (255, 255, 255), (0, 0, 0)
+        light = luminance(self.color) > 0.18
+        panel = mix(self.color, white if light else black, 0.84 if light else 0.62)
+        ink = mix(self.color, black if light else white, 0.84 if light else 0.93)
+        return panel, ink, mix(panel, ink, 0.68), mix(panel, ink, 0.18)
+
+    def refresh(self, editor=True, tools=True):
+        panel, ink, muted, track = map(to_hex, self.theme())
+        self.setStyleSheet(
+            f"""
+            QWidget {{ color:{ink}; font-size:13px }}
+            #card, QMessageBox {{ background:{panel}; border-radius:5px }}
+            #page, QScrollArea, QTabWidget::pane {{ background:transparent; border:0 }}
+            #muted {{ color:{muted} }}
+            #hex {{ font-size:28px; font-weight:bold }}
+            QLineEdit, QDoubleSpinBox, QPushButton {{
+                background:{track}; border:0; border-radius:5px; padding:7px }}
+            QPushButton:hover {{ border:1px solid {muted} }}
+            QPushButton[primary="true"], QPushButton[chip="true"]:checked {{
+                background:{ink}; color:{panel}; font-weight:bold }}
+            QPushButton[chip="true"] {{ font-size:12px }}
+            QTabBar::tab {{ padding:8px 18px; border-radius:5px; margin-right:4px }}
+            QTabBar::tab:selected {{ background:{track} }}
+            QScrollBar:vertical {{ width:6px; background:transparent }}
+            QScrollBar::handle:vertical {{ background:{track}; border-radius:3px }}
+            QScrollBar::add-line, QScrollBar::sub-line {{ height:0 }}"""
+        )
+        if not self.hex.hasFocus():
+            self.hex.setText(to_hex(self.selected))
+        self.rgb.setText("RGB {}, {}, {}".format(*self.selected))
+        self.big.setColor(self.color)
+        tone = "#000" if luminance(self.color) > 0.18 else "#fff"
+        self.status.setStyleSheet(f"font-size:14px;color:{tone}")
+        for i, cell in enumerate(self.cells):
+            cell.setVisible(i < len(self.history))
+            if i < len(self.history):
+                cell.set(self.history[i])
+        if editor:
+            self.sync_editor()
+        else:
+            self.sync_code()
+            self.sync_oklch()
+        if tools:
+            self.sync_tools()
+        self.show_selected()
+        self.update()
+
+    def sync_editor(self):
+        mode, q = self.mode.currentIndex(), QColor(*self.selected)
+        factors, decimals = (1, 1, 1), (0, 0, 0)
+        if mode == 0:
+            names, values, tops = "RGB", self.selected, (255,) * 3
+        elif mode == 3:
+            L, C, H = to_oklch(self.selected)
+            names, values, tops = "LCH", (L * 100, C, H), (100, 0.37, 360)
+            factors, decimals = (10, 1000, 1), (1, 3, 0)
+        else:
+            get = q.getHsvF if mode == 1 else q.getHslF
+            h, s, v = get()[:3]
+            names, tops = ("HSB", "HSL")[mode - 1], (360, 100, 100)
+            values = (round(max(h, 0) * 360), round(s * 100), round(v * 100))
+        for (name, bar, spin), n, value, top, f, d in zip(
+            self.channels, names, values, tops, factors, decimals
+        ):
+            name.setText(n)
+            bar.factor, bar.stops = f, None
+            for widget in (bar, spin):
+                widget.blockSignals(True)
+            spin.setDecimals(d)
+            spin.setMaximum(top)
+            spin.setValue(value)
+            bar.setMaximum(round(top * f))
+            bar.setValue(round(value * f))
+            for widget in (bar, spin):
+                widget.blockSignals(False)
+            bar.update()
+        self.code.setVisible(True)
+        self.code_copy.setVisible(True)
+        self.gamut.setVisible(mode == 3)
+        self.gamut.setText("")
+        self.sync_code()
+        self.sync_oklch()
+
+    def sync_code(self):
+        mode = self.mode.currentIndex()
+        q = QColor(*self.selected)
+        if mode == 0:
+            value = "rgb({}, {}, {})".format(*self.selected)
+        elif mode == 1:
+            h, s, v, _ = q.getHsv()
+            value = f"hsb({max(h, 0)}, {s / 255 * 100:.1f}%, {v / 255 * 100:.1f}%)"
+        elif mode == 2:
+            h, s, light, _ = q.getHsl()
+            value = f"hsl({max(h, 0)}, {s / 255 * 100:.1f}%, {light / 255 * 100:.1f}%)"
+        else:
+            L, C, H = to_oklch(self.selected)
+            value = "oklch({:.1f}% {:.3f} {:.0f})".format(L * 100, C, H)
+        self.code.setText(value)
+
+    def sync_oklch(self):
+        """Градиенты ползунков и код oklch(...)."""
+        if self.mode.currentIndex() != 3:
+            return
+        current = [spin.value() for _, _, spin in self.channels]
+        current[0] /= 100
+        self.code.setText(
+            "oklch({:.1f}% {:.3f} {:.0f})".format(
+                current[0] * 100, current[1], current[2]
+            )
+        )
+        for i, ((_, bar, _), top) in enumerate(zip(self.channels, (1, 0.37, 360))):
+            stops = []
+            for n in range(25):
+                probe = list(current)
+                probe[i] = top * n / 24
+                stops.append(from_oklch(*probe)[0])
+            bar.stops = stops
+            bar.update()
+
+    def update_ui_labels(self):
+        panel = self.ui_colors[1]
+        for (swatch, label, name), color in zip(self.roles, self.ui_colors):
+            swatch.set(color)
+            label.setText(f"{name}  {contrast(color, panel):.1f}:1")
+
+    def sync_tools(self):
+        """Обновляет открытую вкладку, сохраняя пользовательские цвета элементов."""
+        hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.color))
+        tab = self.tabs.currentIndex()
+        if tab == 0:
+            base = interp(hue * 360, RGB_HUE, RYB)
+            offsets = HARMONY_OFFSETS[self.harmony.currentIndex()]
+            if offsets:
+                colors = [
+                    self.color
+                    if o == 0
+                    else from_hsv(interp((base + o) % 360, RYB, RGB_HUE), s, v)
+                    for o in offsets
+                ]
+                self.wheel.points = [
+                    ((base + o) % 360, c) for o, c in zip(offsets, colors)
+                ]
+            else:
+                colors = [mix(self.color, (0, 0, 0), t) for t in (0.5, 0.25, 0)]
+                colors += [mix(self.color, (255, 255, 255), t) for t in (0.3, 0.6)]
+                self.wheel.points = [(base, self.color)]
+            for i, swatch in enumerate(self.chord):
+                swatch.setVisible(i < len(colors))
+                if i < len(colors):
+                    color = self.harmony_overrides.get(
+                        (self.harmony.currentIndex(), i), colors[i]
+                    )
+                    swatch.set(color)
+                    if i < len(self.wheel.points):
+                        self.wheel.points[i] = (self.wheel.points[i][0], color)
+            self.wheel.update()
+        elif tab == 1:
+            for i, (swatch, target, t) in enumerate(self.shades):
+                swatch.set(self.shade_overrides.get(i, mix(self.color, target, t)))
+        else:
+            panel, ink, muted, track = self.theme()
+            accent = from_hsv(hue * 360 + 180, max(s, 0.5), max(v, 0.6))
+            defaults = [self.color, panel, ink, muted, track, accent]
+            if self.ui_colors is None:
+                self.ui_colors = list(defaults)
+            else:
+                for i, color in enumerate(defaults):
+                    if i not in self.ui_overrides:
+                        self.ui_colors[i] = color
+            for i, color in self.ui_overrides.items():
+                self.ui_colors[i] = color
+            self.ui.colors = list(self.ui_colors)
+            self.ui.update()
+            self.update_ui_labels()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        base = QColor(*self.color)
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
+        gradient.setColorAt(0.0, QColor(*mix(self.color, (255, 255, 255), 0.24)))
+        gradient.setColorAt(0.28, QColor(*mix(self.color, (255, 255, 255), 0.06)))
+        gradient.setColorAt(0.58, base)
+        gradient.setColorAt(0.82, QColor(*mix(self.color, (0, 0, 0), 0.16)))
+        gradient.setColorAt(1.0, QColor(*mix(self.color, (255, 255, 255), 0.16)))
+        p.fillRect(self.rect(), gradient)
+
+        for x, y, radius, target, strength in (
+            (0.18, 0.22, 0.78, (255, 255, 255), 0.22),
+            (0.82, 0.76, 0.86, (0, 0, 0), 0.20),
+            (0.72, 0.12, 0.62, (255, 255, 255), 0.12),
+        ):
+            glow = QRadialGradient(
+                self.width() * x,
+                self.height() * y,
+                max(self.width(), self.height()) * radius,
+            )
+            tint = QColor(*mix(self.color, target, strength))
+            edge = QColor(tint)
+            edge.setAlpha(0)
+            glow.setColorAt(0, tint)
+            glow.setColorAt(1, edge)
+            p.fillRect(self.rect(), glow)
+
+        if self.wave:
+            color, origin, t = self.wave
+            radius = math.hypot(self.width(), self.height()) * t
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(*color))
+            p.drawEllipse(QPointF(origin), radius, radius)
+
+    def mousePressEvent(self, e):
+        focus = QApplication.focusWidget()
+        if isinstance(focus, (QLineEdit, QDoubleSpinBox)):
+            focus.clearFocus()
+            self.setFocus()
+        super().mousePressEvent(e)
+
+    def select(self, color, swatch=None):
+        self.selected = color
+        self.active_swatch = swatch
+        self.sync_editor()
+        for item in self.findChildren(Swatch):
+            item.set(item.color)
+        self.show_selected()
+
+    def show_selected(self):
+        self.chosen.setStyleSheet(
+            f"background:{to_hex(self.selected)};border:1px solid gray;border-radius:5px"
+        )
+        self.chosen_code.setText(to_hex(self.selected))
+
+    def eventFilter(self, obj, e):
+        """Клавиши ловим на уровне приложения: фокус кнопок им не мешает."""
+        if obj is self.big and e.type() == QEvent.MouseButtonPress:
+            self.select(self.color)
+            return True
+        if e.type() != QEvent.KeyPress or QApplication.activeModalWidget():
+            return False
+        key, native = e.key(), e.nativeVirtualKey()
+        focus = QApplication.focusWidget()
+        if key == Qt.Key_Escape:
+            if focus:
+                focus.clearFocus()
+            self.setFocus()
+            self.escape()
+        elif isinstance(focus, (QLineEdit, QDoubleSpinBox)):
+            return False
+        elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            if not e.isAutoRepeat():
+                self.generate()
+        elif key == Qt.Key_C or native == 67:
+            self.copy(to_hex(self.color))
+        elif key == Qt.Key_S or native == 83:
+            self.apply(self.color)
+        elif key == Qt.Key_D or native == 68:
+            self.toggle_right()
+        else:
+            return False
+        return True
+
+
+def main():
+    try:
+        app = QApplication(sys.argv)
+        app.setStyle("Fusion")
+        window = Main()
+        window.show()
+        sys.exit(app.exec())
+    except Exception as exc:
+        log.exception(f"Критическая ошибка при работе приложения: {exc}")
+        raise
+
+
+if __name__ == "__main__":
+    main()
