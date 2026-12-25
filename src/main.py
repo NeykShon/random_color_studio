@@ -1,4 +1,5 @@
 import colorsys
+import json
 from datetime import date
 import math
 import random
@@ -8,6 +9,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPointF, Qt, QTimer, QVariantAn
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QImage,
     QLinearGradient,
     QPainter,
     QPalette,
@@ -49,7 +51,10 @@ from scripts.settings import CONFIG, LANG, PREFS, save_prefs
 from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel, WinterOverlay
 from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card
 from scripts.widgets.picker import ColorPicker
-from scripts.widgets.dialogs import ImageDialog, SettingsDialog
+from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
+from scripts.widgets.toolbox import Toolbox
+from scripts.tools import NAMES
+from scripts.settings import DATA_DIR
 
 
 def is_winter_holiday(today=None):
@@ -73,6 +78,9 @@ class Main(QWidget):
         self.shade_overrides = {}
         self.ui_colors = None
         self.history = [self.color]
+        self.locked, self.favorites = {}, []
+        self.undo_stack, self.redo_stack, self.last_state = [], [], None
+        self.screen_picker = None
         self.wave = None
         self._bg_cache = None
         self._bg_cache_key = None
@@ -146,8 +154,14 @@ class Main(QWidget):
         self.picker = ColorPicker(self, LANG["picker_title"])
 
         QApplication.instance().installEventFilter(self)
+        self.load_state()
         self.refresh(force_qss=True)
         self.setFocus()
+        self.setAcceptDrops(True)
+        self.recorder = QTimer(self, interval=350)  # следит за изменениями для отмены
+        self.recorder.timeout.connect(self.record)
+        self.recorder.start()
+        self.record()
         log.info(f"Приложение запущено. Стартовый цвет: {to_hex(self.color)}")
 
     def resizeEvent(self, e):
@@ -174,7 +188,11 @@ class Main(QWidget):
 
         row = QHBoxLayout()
         row.addWidget(button(LANG["btn_picker"], self.toggle_picker))
-        row.addWidget(button(LANG["btn_image"], self.open_image))
+        row.addWidget(button(LANG["btn_image"], lambda: self.open_image()))
+        box.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(button(LANG["btn_tools"], self.open_tools))
+        row.addWidget(button(LANG["btn_screen"], self.pick_screen))
         box.addLayout(row)
 
         self.new = button(LANG["btn_new_color"], lambda: None, True)
@@ -302,6 +320,7 @@ class Main(QWidget):
             grid.addWidget(s, i // 3 * 2 + 1, i % 3)
             self.roles.append((s, label, name))
         v.addLayout(grid)
+        v.addWidget(button(LANG["lock"], self.toggle_lock))
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
 
@@ -382,6 +401,7 @@ class Main(QWidget):
         self.color = self.selected = color
         self.active_swatch = None
         self.ui_overrides.clear()
+        self.ui_overrides.update(self.locked)
         self.harmony_overrides.clear()
         self.harmony_anchor = None
         self.shade_overrides.clear()
@@ -463,6 +483,8 @@ class Main(QWidget):
         swatch.set(color)
         if swatch.kind == "ui":
             self.ui_overrides[swatch.index] = color
+            if swatch.index in self.locked:
+                self.locked[swatch.index] = color
             self.ui_colors[swatch.index] = color
             self.ui.colors = list(self.ui_colors)
             self.ui.update()
@@ -482,13 +504,134 @@ class Main(QWidget):
 
         self.refresh(editor=editor, tools=False, force_qss=False)
 
-    def open_image(self):
+    def open_image(self, image=None):
         self.picker.hide()
         dialog = ImageDialog(self)
         dialog.show()
-        dialog.open_file()
+        if image is None:
+            dialog.open_file()
+        else:
+            dialog.view.set_image(image)
         dialog.exec()
         dialog.deleteLater()
+
+    # ---------- инструменты ----------
+    def ui_palette(self):
+        panel, ink, muted, track = self.theme()
+        hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.color))
+        accent = from_hsv(hue * 360 + 180, max(s, 0.5), max(v, 0.6))
+        defaults = (self.color, panel, ink, muted, track, accent)
+        return [tuple(self.ui_overrides.get(i, c)) for i, c in enumerate(defaults)]
+
+    def palette_list(self):
+        return list(zip(NAMES, [tuple(self.color)] + self.ui_palette()))
+
+    def toggle_lock(self):
+        swatch = self.active_swatch
+        if swatch is None or swatch.kind != "ui":
+            return
+        if self.locked.pop(swatch.index, None) is None:
+            self.locked[swatch.index] = self.ui_overrides[swatch.index] = tuple(swatch.color)
+        self.update_ui_labels()
+
+    def open_tools(self):
+        self.picker.hide()
+        dialog = Toolbox(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def load_favorite(self, item):
+        colors = [tuple(c) for c in item["colors"]]
+        self.set_base_color(colors[0])
+        self.ui_overrides.update(enumerate(colors[1:]))
+        self.refresh(force_qss=True)
+
+    def pick_screen(self):
+        self.picker.hide()
+        self.hide()  # чтобы окно не попало в снимок
+
+        def start():
+            screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+            self.screen_picker = ScreenPicker(self, screen)
+            self.screen_picker.showFullScreen()
+            self.screen_picker.activateWindow()
+
+        QTimer.singleShot(250, start)
+
+    def paste_image(self):
+        image = QApplication.clipboard().image()
+        if not image.isNull():
+            self.open_image(image)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() or e.mimeData().hasImage():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for url in e.mimeData().urls():
+            image = QImage(url.toLocalFile())
+            if not image.isNull():
+                QTimer.singleShot(0, lambda: self.open_image(image))
+                return
+
+    # ---------- сохранение и отмена ----------
+    def state(self):
+        return (self.color, tuple(self.history), dict(self.ui_overrides),
+                dict(self.harmony_overrides), dict(self.shade_overrides), self.harmony_anchor)
+
+    def record(self):
+        if self.wave:
+            return
+        now = self.state()
+        if now != self.last_state:
+            if self.last_state is not None:
+                self.undo_stack = self.undo_stack[-99:] + [self.last_state]
+                self.redo_stack.clear()
+                self.save_state()
+            self.last_state = now
+
+    def step_history(self, source, target):
+        self.record()
+        if not source:
+            return
+        target.append(self.last_state)
+        color, history, ui, harmony, shades, anchor = self.last_state = source.pop()
+        self.set_base_color(color)
+        self.history = list(history)
+        for current, saved in ((self.ui_overrides, ui), (self.harmony_overrides, harmony),
+                               (self.shade_overrides, shades)):
+            current.clear()
+            current.update(saved)
+        self.harmony_anchor = anchor
+        self.refresh(force_qss=True)
+
+    def save_state(self):
+        data = {"color": self.color, "history": self.history, "ui": self.ui_overrides,
+                "locked": self.locked, "favorites": self.favorites}
+        try:
+            (DATA_DIR / "state.json").write_text(json.dumps(data), encoding="utf-8")
+        except OSError as exc:
+            log.warning(f"Не удалось сохранить состояние: {exc}")
+
+    def load_state(self):
+        try:
+            data = json.loads((DATA_DIR / "state.json").read_text(encoding="utf-8"))
+            color = tuple(data["color"])
+            history = [tuple(c) for c in data["history"]]
+            ui = {int(k): tuple(v) for k, v in data["ui"].items()}
+            locked = {int(k): tuple(v) for k, v in data["locked"].items()}
+            favorites = list(data["favorites"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return  # первый запуск или повреждённый файл
+        self.locked, self.favorites = locked, favorites
+        self.set_base_color(color)
+        self.history = history
+        self.ui_overrides.update(ui)
+
+    def closeEvent(self, e):
+        self.record()
+        self.save_state()
+        super().closeEvent(e)
 
     def open_settings(self):
         dialog = SettingsDialog(self)
@@ -499,10 +642,9 @@ class Main(QWidget):
 
     def rebuild(self):
         """Пересоздаёт окно, чтобы применить настройки, сохраняя цвета."""
+        self.save_state()
+        self.recorder.stop()
         window = Main()
-        window.history = list(self.history)
-        window.set_base_color(self.color)
-        window.refresh(force_qss=True)
         window.setGeometry(self.geometry())
         QApplication.instance().removeEventFilter(self)
         QApplication.instance().main_window = window
@@ -735,7 +877,8 @@ class Main(QWidget):
         panel = self.ui_colors[1]
         for (swatch, label, name), color in zip(self.roles, self.ui_colors):
             swatch.set(color)
-            label.setText(f"{name}  {contrast(color, panel):.1f}:1")
+            mark = "🔒 " if swatch.index in self.locked else ""
+            label.setText(f"{mark}{name}  {contrast(color, panel):.1f}:1")
 
     def sync_tools(self):
         """Обновляет открытую вкладку, сохраняя пользовательские цвета элементов."""
@@ -887,6 +1030,16 @@ class Main(QWidget):
             self.copy(to_hex(self.color))
         elif key == Qt.Key_S or native == 83:
             self.apply(self.color)
+        elif e.modifiers() & Qt.ControlModifier and (key == Qt.Key_Z or native == 90):
+            self.step_history(self.undo_stack, self.redo_stack)
+        elif e.modifiers() & Qt.ControlModifier and (key == Qt.Key_Y or native == 89):
+            self.step_history(self.redo_stack, self.undo_stack)
+        elif e.modifiers() & Qt.ControlModifier and (key == Qt.Key_V or native == 86):
+            self.paste_image()
+        elif key == Qt.Key_T or native == 84:
+            self.open_tools()
+        elif key == Qt.Key_E or native == 69:
+            self.pick_screen()
         elif key == Qt.Key_I or native == 73:
             self.open_image()
         elif key == Qt.Key_P or native == 80:
