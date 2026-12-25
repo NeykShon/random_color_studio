@@ -11,6 +11,8 @@
   "btn_add_history": "+ в историю  (S)",
   "btn_panel": "Панель  (D)",
   "btn_about": "О программе",
+  "btn_picker": "Палитра  (P)",
+  "picker_title": "Быстрый выбор цвета",
   "tab_harmonies": "Гармонии",
   "tab_shades": "Оттенки",
   "tab_ui": "UI",

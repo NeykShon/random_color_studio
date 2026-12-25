@@ -48,6 +48,7 @@ from scripts.logger import log
 from scripts.settings import CONFIG, LANG
 from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel, WinterOverlay
 from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card
+from scripts.widgets.picker import ColorPicker
 
 
 def is_winter_holiday(today=None):
@@ -58,6 +59,7 @@ def is_winter_holiday(today=None):
 class Main(QWidget):
     def __init__(self):
         super().__init__()
+        self.winter = self.picker = None  # resizeEvent может прийти раньше, чем они созданы
         self.setWindowTitle(CONFIG["product_name"])
         self.resize(1280, 780)
         self.setMinimumSize(1040, 600)
@@ -137,6 +139,8 @@ class Main(QWidget):
             self.winter.raise_()
             log.info("Активирована новогодняя пасхалка: снежинки и снеговик")
 
+        self.picker = ColorPicker(self, LANG["picker_title"])
+
         QApplication.instance().installEventFilter(self)
         self.refresh(force_qss=True)
         self.setFocus()
@@ -144,6 +148,8 @@ class Main(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        if self.picker:
+            self.place_picker()
         if self.winter:
             self.winter.setGeometry(self.rect())
             self.winter.raise_()
@@ -161,6 +167,8 @@ class Main(QWidget):
         self.editing_target = QLabel(objectName="target_badge")
         self.editing_target.setWordWrap(True)
         box.addWidget(self.editing_target)
+
+        box.addWidget(button(LANG["btn_picker"], self.toggle_picker))
 
         self.new = button(LANG["btn_new_color"], lambda: None, True)
         self.new.pressed.connect(lambda: self.hold.start())
@@ -312,6 +320,7 @@ class Main(QWidget):
         self.big.setLifted(self.active_swatch is None)
         for item in self.findChildren(Swatch):
             item.sync_active_state()
+        self.picker.sync()
 
     def generate(self, origin=None):
         if self.wave:
@@ -412,9 +421,16 @@ class Main(QWidget):
             make = QColor.fromHsvF if mode == 1 else QColor.fromHslF
             color = rgb_of(make(min(a / 360, 0.999), b / 100, c / 100))
 
+        self.put_color(color, editor=False)
+        self.gamut.setText(LANG["gamut_clipped"] if clipped else "")
+
+    def put_color(self, color, editor=True):
+        """Записывает цвет туда, что сейчас выбрано."""
+        if self.wave:
+            return
         if self.active_swatch is None:
             self.set_base_color(color)
-            self.refresh(editor=False, force_qss=False)
+            self.refresh(editor=editor, force_qss=False)
             return
 
         self.selected = color
@@ -439,8 +455,22 @@ class Main(QWidget):
         elif swatch.kind == "history" and swatch.index < len(self.history):
             self.history[swatch.index] = color
 
-        self.refresh(editor=False, tools=False, force_qss=False)
-        self.gamut.setText(LANG["gamut_clipped"] if clipped else "")
+        self.refresh(editor=editor, tools=False, force_qss=False)
+
+    def toggle_picker(self):
+        self.picker.setVisible(self.picker.isHidden())
+        if self.picker.isVisible():
+            self.picker.current = None
+            self.place_picker()
+            self.picker.raise_()
+            self.picker.sync()
+            if self.winter:
+                self.winter.raise_()
+
+    def place_picker(self):
+        """Ставит палитру рядом с левой панелью."""
+        area = self.left.geometry()
+        self.picker.move(area.right() + 13, area.top())
 
     def copy(self, text):
         QApplication.clipboard().setText(text)
@@ -489,6 +519,7 @@ class Main(QWidget):
         self.left.setBgColor(panel_rgb)
         self.right.setBgColor(panel_rgb)
         self.picked_card.setBgColor(panel_rgb)
+        self.picker.setBgColor(panel_rgb)
 
         pal = self.palette()
         ink_q = QColor(*ink_rgb)
@@ -788,6 +819,7 @@ class Main(QWidget):
             if focus:
                 focus.clearFocus()
             self.setFocus()
+            self.picker.hide()
             self.escape()
         elif isinstance(focus, (QLineEdit, QDoubleSpinBox)):
             return False
@@ -798,6 +830,8 @@ class Main(QWidget):
             self.copy(to_hex(self.color))
         elif key == Qt.Key_S or native == 83:
             self.apply(self.color)
+        elif key == Qt.Key_P or native == 80:
+            self.toggle_picker()
         elif key == Qt.Key_D or native == 68:
             self.toggle_right()
         else:
