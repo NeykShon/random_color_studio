@@ -1,8 +1,8 @@
 {
   "product_name": "Студия случайного цвета",
-  "version": "3.2",
+  "version": "3.2.1",
   "author": "NeykShon",
-  "GITHUB_URL": "https://github.com",
+  "GITHUB_URL": "https://github.com/NeykShon/random_color_studio",
   "hold_ms": 10000,
   "default_lang": "ru_ru"
 }
