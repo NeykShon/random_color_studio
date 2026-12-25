@@ -49,7 +49,7 @@ from scripts.color_math import (
 from scripts.logger import log
 from scripts.settings import CONFIG, LANG, PREFS, save_prefs
 from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel, WinterOverlay
-from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card
+from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card, header, help_button
 from scripts.widgets.picker import ColorPicker
 from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
 from scripts.widgets.toolbox import Toolbox
@@ -181,7 +181,10 @@ class Main(QWidget):
         self.hex = QLineEdit(objectName="hex", maxLength=7)
         self.hex.setFocusPolicy(Qt.ClickFocus)
         self.hex.returnPressed.connect(self.enter_hex)
-        box.addWidget(self.hex)
+        row = QHBoxLayout()
+        row.addWidget(self.hex, 1)
+        row.addWidget(help_button("help_left"))
+        box.addLayout(row)
         self.rgb = QLabel(objectName="muted")
         box.addWidget(self.rgb)
 
@@ -270,6 +273,7 @@ class Main(QWidget):
         box.addLayout(row)
 
     def build_right(self, box):
+        box.addLayout(header(LANG["panel_title"], "help_right", self.toggle_right))
         self.tabs = QTabWidget()
         self.tabs.setFocusPolicy(Qt.NoFocus)
         self.tabs.tabBar().setFocusPolicy(Qt.NoFocus)
@@ -370,6 +374,9 @@ class Main(QWidget):
         log.info(f"Сгенерирован цвет {to_hex(new_col)} (разброс: {spread})")
         if self.winter:
             self.winter.wave_hello()
+        if self.active_swatch is not None:  # меняется только редактируемый цвет
+            self.put_color(new_col)
+            return
         self.start_wave(new_col, origin)
 
     def press_new(self):

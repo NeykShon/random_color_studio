@@ -6,13 +6,16 @@ from PySide6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
     QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
     QPushButton,
     QSlider,
     QWidget,
 )
 
 from scripts.color_math import luminance, to_hex
-from scripts.settings import PREFS
+from scripts.settings import LANG, PREFS
 
 
 def button(text, slot, primary=False):
@@ -22,6 +25,29 @@ def button(text, slot, primary=False):
     b.setProperty("primary", primary)
     b.clicked.connect(lambda _=False: slot())
     return b
+
+
+def small_button(text, slot):
+    b = button(text, slot)
+    b.setFixedSize(28, 26)
+    b.setStyleSheet("QPushButton { padding:0; font-weight:bold }")
+    return b
+
+
+def help_button(key):
+    """Кнопка «?»: показывает справку с текстом LANG[key]."""
+    b = small_button("?", lambda: QMessageBox.information(b.window(), LANG["help_title"], LANG[key]))
+    b.setToolTip(LANG["help_title"])
+    return b
+
+
+def header(title, help_key, on_close):
+    """Шапка закрываемой панели: название, справка и крестик."""
+    row = QHBoxLayout()
+    row.addWidget(QLabel(title), 1)
+    row.addWidget(help_button(help_key))
+    row.addWidget(small_button("✕", on_close))
+    return row
 
 
 class CardFrame(QFrame):
