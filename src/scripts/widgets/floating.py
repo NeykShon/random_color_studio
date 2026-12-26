@@ -28,9 +28,11 @@ class FloatingPanel(CardFrame):
         self.content = QVBoxLayout(self.body)
         self.content.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.body, 1)
-        # Тень плавающих окон на 20% слабее теней закреплённых панелей.
-        shadow = QGraphicsDropShadowEffect(blurRadius=19.2, xOffset=0, yOffset=2.4)
-        shadow.setColor(QColor(0, 0, 0, 84))
+        # Та же тень, что у закреплённых панелей. Родитель обязателен, иначе эффект пропадает.
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 3)
+        shadow.setColor(QColor(0, 0, 0, 105))
         self.setGraphicsEffect(shadow)
         self.setCursor(Qt.ArrowCursor)
         self.hide()
