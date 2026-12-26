@@ -18,6 +18,9 @@ class FloatingPanel(CardFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 10, 12, 12)
         row = header(title, help_key, toggle)
+        self.title_label = row.itemAt(0).widget()
+        self.title_label.installEventFilter(self)
+        self.title_label.setCursor(Qt.SizeAllCursor)
         self.fold = small_button("–", self.toggle_fold)
         row.insertWidget(row.count() - 1, self.fold)
         outer.addLayout(row)
@@ -32,10 +35,9 @@ class FloatingPanel(CardFrame):
         self.hide()
 
     def free_area(self):
-        """Всё, кроме правой панели: она закреплена и ничем не перекрывается."""
-        right = 24 + RIGHT + GAP if not self.app.right.isHidden() else 24
+        """Рабочая область справа от левой панели, включая область правой панели."""
         left = self.app.left.geometry().right() + 1 + GAP
-        return QRect(left, 24, self.app.width() - right - left, self.app.height() - 48)
+        return QRect(left, 24, max(1, self.app.width() - 24 - left), self.app.height() - 48)
 
     def fit(self, height=None):
         width = min(self.full_w, self.free_area().width())
@@ -53,8 +55,6 @@ class FloatingPanel(CardFrame):
         """Не даёт залезть на правую панель и оставляет край шапки на экране."""
         pos = pos or self.pos()
         limit = self.free_area().x() + self.free_area().width()
-        if self.app.right.isHidden():
-            limit = self.app.width() + self.width() - 60
         x = min(max(pos.x(), 60 - self.width()), limit - self.width())
         y = min(max(pos.y(), 0), self.app.height() - HEADER)
         self.move(x, y)
@@ -80,6 +80,31 @@ class FloatingPanel(CardFrame):
         self.fit(area.height() - HEADER - GAP)
         self.move(area.x(), area.y() + HEADER + GAP)
 
+    def reset_to_default(self):
+        """Ставит панель в ближайшую свободную ячейку конструктора."""
+        self.show()
+        self.user_pos = None
+        self.toggle_fold(False)
+        area = self.free_area()
+        self.fit()
+        step_x = self.width() + GAP
+        step_y = self.height() + GAP
+        others = [m for m in (self.app.picker, self.app.toolbox)
+                  if m is not self and m is not None and not m.isHidden()]
+        columns = max(1, (area.width() + GAP) // step_x)
+        rows = max(1, (area.height() + GAP) // step_y)
+        for index in range(columns * rows):
+            col, row = index % columns, index // columns
+            point = QPoint(area.x() + col * step_x, area.y() + row * step_y)
+            rect = QRect(point, self.size())
+            if area.contains(rect) and all(not rect.intersects(m.geometry()) for m in others):
+                self.move(point)
+                self.raise_()
+                return
+        # Если свободных ячеек нет, размещаем рядом: панели можно перекрывать и двигать вручную.
+        self.move(area.topLeft())
+        self.raise_()
+
     def summon(self):
         """Возвращает меню в центр свободной зоны и разворачивает."""
         self.show()
@@ -88,6 +113,21 @@ class FloatingPanel(CardFrame):
         area = self.free_area()
         self.move(area.center() - QPoint(self.width() // 2, self.height() // 2))
         self.raise_()
+
+    def eventFilter(self, obj, e):
+        if obj is self.title_label:
+            if e.type() == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
+                self.raise_()
+                self._grab = self.mapFromGlobal(e.globalPosition().toPoint())
+                return False
+            if e.type() == QEvent.MouseMove and self._grab is not None and e.buttons() & Qt.LeftButton:
+                self.keep_reachable(self.mapToParent(self._grab) +
+                                    (e.globalPosition().toPoint() - self.mapToGlobal(self._grab)))
+                self.user_pos = self.pos()
+                return True
+            if e.type() == QEvent.MouseButtonRelease:
+                self._grab = None
+        return super().eventFilter(obj, e)
 
     def mousePressEvent(self, e):
         self.raise_()

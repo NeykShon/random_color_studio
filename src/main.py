@@ -168,7 +168,13 @@ class Main(QWidget):
         self.bg_swatch.kind, self.bg_swatch.index = "bg", 0
         self.flow = QTimer(self, interval=40)
         self.flow.timeout.connect(self.update)
+        self.flow_opacity = 0.0
+        self.flow_anim = QVariantAnimation(self, duration=850, easingCurve=QEasingCurve.OutCubic)
+        self.flow_anim.valueChanged.connect(self._set_flow_opacity)
         self.load_state()
+        # При включении закрепления фиксируем текущий видимый цвет фона.
+        # Подключаем после load_state, чтобы восстановление настроек не считалось действием пользователя.
+        self.bg_lock.toggled.connect(self.toggle_bg_lock)
         self.refresh(force_qss=True)
         self.setFocus()
         self.setAcceptDrops(True)
@@ -365,7 +371,7 @@ class Main(QWidget):
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
         row = QHBoxLayout()
-        row.setContentsMargins(9, 0, 9, 0)
+        row.setContentsMargins(9, 0, 9, 9)
         row.addWidget(button(LANG["reset_tab"], self.reset_tab))
         box.addLayout(row)
 
@@ -395,8 +401,23 @@ class Main(QWidget):
         flowing = self.active_swatch is not None and self.active_swatch.kind == "bg"
         if flowing and PREFS["animations"]:
             self.flow.start()
+            if self.flow_anim.endValue() != 1.0:
+                self.flow_anim.stop()
+                self.flow_anim.setDuration(850)
+                self.flow_anim.setStartValue(self.flow_opacity)
+                self.flow_anim.setEndValue(1.0)
+                QTimer.singleShot(180, self.flow_anim.start)
+        elif PREFS["animations"] and self.flow_opacity > 0.0:
+            self.flow.stop()
+            self.flow_anim.stop()
+            self.flow_anim.setDuration(180)
+            self.flow_anim.setStartValue(self.flow_opacity)
+            self.flow_anim.setEndValue(0.0)
+            self.flow_anim.start()
         else:
             self.flow.stop()
+            self.flow_anim.stop()
+            self.flow_opacity = 0.0
         self.update()
         self.editing_target.setText(self.active_target_text())
         self.big.setLifted(self.active_swatch is None)
@@ -407,6 +428,27 @@ class Main(QWidget):
             self.toolbox.sync()
         if self.showcase and self.showcase.isVisible():
             self.showcase.sync(self.ui_palette())
+
+    def _set_flow_opacity(self, value):
+        self.flow_opacity = float(value)
+        self.update()
+
+    def animate_bg_change(self):
+        """Коротко убирает перелив после смены цвета и возвращает его медленнее."""
+        if not PREFS["animations"] or not (self.active_swatch and self.active_swatch.kind == "bg"):
+            return
+        self.flow_anim.stop()
+        self.flow_anim.setDuration(180)
+        self.flow_anim.setStartValue(self.flow_opacity)
+        self.flow_anim.setEndValue(0.0)
+        self.flow_anim.start()
+        def bring_back():
+            if self.active_swatch and self.active_swatch.kind == "bg" and PREFS["animations"]:
+                self.flow_anim.setDuration(1050)
+                self.flow_anim.setStartValue(self.flow_opacity)
+                self.flow_anim.setEndValue(1.0)
+                self.flow_anim.start()
+        QTimer.singleShot(220, bring_back)
 
     def generate(self, origin=None):
         if self.wave:
@@ -465,6 +507,17 @@ class Main(QWidget):
         if not self.bg_lock.isChecked():
             self.bg_color = None
         self.ui_colors = None
+
+    def toggle_bg_lock(self, checked):
+        """Закрепляет текущий видимый фон или возвращает фону связь с основным цветом."""
+        if checked:
+            # Если фон уже редактировался, сохраняем его; иначе фиксируем основной цвет.
+            self.bg_color = tuple(self.bg_color or self.color)
+        else:
+            self.bg_color = None
+        self._bg_cache = None
+        self._bg_cache_key = None
+        self.update()
 
     def apply(self, color):
         self.set_base_color(color)
@@ -532,6 +585,7 @@ class Main(QWidget):
         swatch = self.active_swatch
         if swatch.kind == "bg":
             self.bg_color = color
+            self.animate_bg_change()
         elif swatch.kind == "harmony" and self.harmony.currentIndex() == 7:
             self.custom[swatch.index] = color
             swatch.set(color)
@@ -1281,7 +1335,7 @@ class Main(QWidget):
                              self.height() * (0.5 + 0.48 * math.cos(t * speed * 0.8 + i * 1.7)))
             color = QColor(*tones[i % 4])
             glow = QRadialGradient(center, radius)
-            color.setAlpha(150)
+            color.setAlpha(int(150 * self.flow_opacity))
             glow.setColorAt(0, color)
             color.setAlpha(0)
             glow.setColorAt(1, color)
@@ -1314,7 +1368,16 @@ class Main(QWidget):
         self.chosen_code.setText(to_hex(self.selected))
 
     def eventFilter(self, obj, e):
-        """Клавиши ловим на уровне приложения: фокус кнопок им не мешает."""
+        """Клавиши и контекстные действия ловим на уровне приложения."""
+        if e.type() == QEvent.MouseButtonPress and e.button() == Qt.RightButton and self.toolbox:
+            if obj is self.picker_button:
+                self.picker.reset_to_default()
+                self.raise_menu(self.picker)
+                return True
+            if obj is self.tools_button:
+                self.toolbox.reset_to_default()
+                self.raise_menu(self.toolbox)
+                return True
         if e.type() == QEvent.MouseButtonDblClick and self.toolbox:
             if obj is self.picker_button:
                 self.summon(self.picker)
