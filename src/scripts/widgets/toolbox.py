@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel,
 from scripts import tools
 from scripts.color_math import contrast, luminance, rgb_of, to_hex
 from scripts.settings import LANG
-from scripts.widgets.controls import CardFrame, Segmented, button, header
+from scripts.widgets.controls import Segmented, button
+from scripts.widgets.floating import FloatingPanel
 
 
 def chip(color, text="", slot=None):
@@ -25,20 +26,15 @@ def clear(layout):
             widget.deleteLater()
 
 
-class Toolbox(CardFrame):
+class Toolbox(FloatingPanel):
     """Панель инструментов поверх рабочей зоны: не мешает менять цвета."""
     def __init__(self, app):
-        super().__init__(app)
-        self.app = app
-        box = QVBoxLayout(self)
-        box.addLayout(header(LANG["tools_title"], "help_tools", app.open_tools))
+        super().__init__(app, LANG["tools_title"], "help_tools", app.open_tools, 420, 500)
         self.tabs = QTabWidget()
-        box.addWidget(self.tabs)
+        self.content.addWidget(self.tabs)
         self.build_contrast()
         self.build_vision()
         self.build_files()
-        self.setFixedWidth(420)
-        self.hide()
 
     def sync(self):
         """Обновляет то, что зависит от палитры программы."""

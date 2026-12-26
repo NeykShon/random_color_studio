@@ -22,12 +22,10 @@ class SettingsDialog(QDialog):
         self.no_anim.setChecked(not PREFS["animations"])
         self.no_extras = CheckBox(LANG["opt_no_extras"])
         self.no_extras.setChecked(not PREFS["extras"])
-        self.glass = CheckBox(LANG["opt_glass"])
-        self.glass.setChecked(PREFS["glass"])
         self.lang = Segmented([name for _, name in LANGUAGES], lambda: None, 2)
         codes = [code for code, _ in LANGUAGES]
         self.lang.group.button(codes.index(PREFS["lang"])).setChecked(True)
-        for widget in (self.no_anim, self.no_extras, self.glass, QLabel(LANG["opt_language"]), self.lang):
+        for widget in (self.no_anim, self.no_extras, QLabel(LANG["opt_language"]), self.lang):
             box.addWidget(widget)
         row = QHBoxLayout()
         row.addWidget(button(LANG["btn_cancel"], self.reject))
@@ -38,7 +36,6 @@ class SettingsDialog(QDialog):
         return {
             "animations": not self.no_anim.isChecked(),
             "extras": not self.no_extras.isChecked(),
-            "glass": self.glass.isChecked(),
             "lang": LANGUAGES[self.lang.currentIndex()][0],
         }
 

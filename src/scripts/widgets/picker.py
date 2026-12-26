@@ -1,9 +1,10 @@
 """Быстрый выбор цвета: квадрат насыщенности и яркости, тон и готовые цвета."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QGridLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
 
-from scripts.widgets.controls import CardFrame, Slider, header
+from scripts.widgets.controls import Slider
+from scripts.widgets.floating import FloatingPanel
 
 PRESETS = (
     "#E53935", "#FB8C00", "#FDD835", "#7CB342", "#43A047", "#00897B", "#00ACC1", "#1E88E5",
@@ -57,14 +58,11 @@ class ColorSquare(QWidget):
         self.moved.emit(sat, val)
 
 
-class ColorPicker(CardFrame):
+class ColorPicker(FloatingPanel):
     def __init__(self, app, title):
-        super().__init__(app)
-        self.app = app
+        super().__init__(app, title, "help_picker", app.toggle_picker, 300, 400)
         self.current = None  # цвет, которому соответствуют ползунки
-        box = QVBoxLayout(self)
-        box.setContentsMargins(12, 12, 12, 12)
-        box.addLayout(header(title, "help_picker", app.toggle_picker))
+        box = self.content
         self.square = ColorSquare()
         self.square.moved.connect(self.pick_sv)
         box.addWidget(self.square)
@@ -86,13 +84,12 @@ class ColorPicker(CardFrame):
             b.clicked.connect(lambda _=False, c=code: self.app.put_color(QColor(c).getRgb()[:3]))
             grid.addWidget(b, i // 8, i % 8)
         box.addLayout(grid)
-        self.setFixedSize(self.sizeHint())
-        self.hide()
+        self.full_h = self.sizeHint().height()
 
     def sync(self):
         """Подстраивает квадрат и тон под выбранный в программе цвет."""
         color = tuple(self.app.selected)
-        if self.isHidden() or color == self.current:
+        if self.isHidden() or self.collapsed or color == self.current:
             return
         self.current = color
         h, s, v, _ = QColor(*color).getHsvF()

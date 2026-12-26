@@ -1,0 +1,103 @@
+"""Плавающее меню: перетаскивание за шапку, сворачивание, место вне правой панели."""
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QGraphicsDropShadowEffect, QVBoxLayout, QWidget
+
+from scripts.widgets.controls import CardFrame, header, small_button
+
+HEADER = 48   # высота свёрнутого меню
+GAP = 12
+RIGHT = 430   # ширина закреплённой правой панели
+
+
+class FloatingPanel(CardFrame):
+    def __init__(self, app, title, help_key, toggle, width, height):
+        super().__init__(app)
+        self.app, self.full_w, self.full_h = app, width, height
+        self.collapsed, self.user_pos, self._grab = False, None, None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 12)
+        row = header(title, help_key, toggle)
+        self.fold = small_button("–", self.toggle_fold)
+        row.insertWidget(row.count() - 1, self.fold)
+        outer.addLayout(row)
+        self.body = QWidget(objectName="page")
+        self.content = QVBoxLayout(self.body)
+        self.content.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.body, 1)
+        shadow = QGraphicsDropShadowEffect(blurRadius=28, xOffset=0, yOffset=8)
+        shadow.setColor(QColor(0, 0, 0, 100))
+        self.setGraphicsEffect(shadow)
+        self.setCursor(Qt.ArrowCursor)
+        self.hide()
+
+    def free_area(self):
+        """Всё, кроме правой панели: она закреплена и ничем не перекрывается."""
+        right = 24 + RIGHT + GAP if not self.app.right.isHidden() else 24
+        left = self.app.left.geometry().right() + 1 + GAP
+        return QRect(left, 24, self.app.width() - right - left, self.app.height() - 48)
+
+    def fit(self, height=None):
+        width = min(self.full_w, self.free_area().width())
+        full = min(self.full_h, height or self.free_area().height())  # не растягиваем
+        self.setFixedSize(width, HEADER if self.collapsed else full)
+
+    def toggle_fold(self, state=None):
+        self.collapsed = not self.collapsed if state is None else state
+        self.body.setVisible(not self.collapsed)
+        self.fold.setText("□" if self.collapsed else "–")
+        self.fit()
+        self.keep_reachable()
+
+    def keep_reachable(self, pos=None):
+        """Не даёт залезть на правую панель и оставляет край шапки на экране."""
+        pos = pos or self.pos()
+        limit = self.free_area().x() + self.free_area().width()
+        if self.app.right.isHidden():
+            limit = self.app.width() + self.width() - 60
+        x = min(max(pos.x(), 60 - self.width()), limit - self.width())
+        y = min(max(pos.y(), 0), self.app.height() - HEADER)
+        self.move(x, y)
+
+    def open_at(self, other):
+        """Ищет свободное место; если его нет, сворачивает соседнее меню."""
+        self.fit()
+        if self.user_pos is not None:
+            self.keep_reachable(self.user_pos)
+            return
+        area = self.free_area()
+        busy = other.geometry() if not other.isHidden() else QRect()
+        spots = [QPoint(area.x(), area.y()),
+                 QPoint(area.x() + area.width() - self.width(), area.y()),
+                 QPoint(area.x(), busy.bottom() + GAP)]
+        for spot in spots:
+            rect = QRect(spot, self.size())
+            if area.contains(rect) and not rect.intersects(busy):
+                self.move(spot)
+                return
+        other.toggle_fold(True)
+        other.move(area.topLeft())
+        self.fit(area.height() - HEADER - GAP)
+        self.move(area.x(), area.y() + HEADER + GAP)
+
+    def summon(self):
+        """Возвращает меню в центр свободной зоны и разворачивает."""
+        self.show()
+        self.user_pos = None
+        self.toggle_fold(False)
+        area = self.free_area()
+        self.move(area.center() - QPoint(self.width() // 2, self.height() // 2))
+        self.raise_()
+
+    def mousePressEvent(self, e):
+        self.raise_()
+        if e.button() == Qt.LeftButton and e.position().y() < HEADER:
+            self._grab = e.position().toPoint()
+
+    def mouseMoveEvent(self, e):
+        if self._grab is not None:
+            self.keep_reachable(self.mapToParent(e.position().toPoint()) - self._grab)
+            self.user_pos = self.pos()
+
+    def mouseReleaseEvent(self, e):
+        self._grab = None

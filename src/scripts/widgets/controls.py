@@ -1,6 +1,8 @@
 from PySide6.QtCore import QPoint, QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QPainterPath, QPen, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
+    QLineEdit,
+    QAbstractSpinBox,
     QButtonGroup,
     QCheckBox,
     QFrame,
@@ -66,25 +68,17 @@ class CardFrame(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        rect = QRectF(self.rect())
-        window = self.window()
-        if not PREFS["glass"] or not hasattr(window, "backdrop"):
-            p.setBrush(self._bg)
-            p.drawRoundedRect(rect, 5, 5)
-            return
-        clip = QPainterPath()
-        clip.addRoundedRect(rect, 5, 5)
-        p.setClipPath(clip)
-        blurred, noise = window.backdrop()
-        origin = self.mapTo(window, QPoint(0, 0))
-        p.drawPixmap(-origin, blurred)  # размытый фон под панелью
-        tint = QColor(self._bg)
-        tint.setAlpha(165)
-        p.fillRect(rect, tint)
-        p.drawTiledPixmap(rect, noise)  # зерно акрила
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 90), 1.5))
-        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 5, 5)
+        p.setBrush(self._bg)
+        p.drawRoundedRect(QRectF(self.rect()), 5, 5)
+        for item in self.findChildren(QWidget):
+            if not isinstance(item, (QPushButton, QLineEdit, QAbstractSpinBox)):
+                continue
+            if isinstance(item.parent(), QAbstractSpinBox) or item.visibleRegion().isEmpty():
+                continue
+            rect = QRectF(item.rect()).translated(item.mapTo(self, QPoint(0, 0)))
+            for grow, alpha in ((2.5, 14), (1.5, 20), (0.5, 28)):  # мягкий край
+                p.setBrush(QColor(0, 0, 0, alpha))
+                p.drawRoundedRect(rect.adjusted(-grow, -grow + 2, grow, grow + 2), 6, 6)
 
 
 def card(parent, width):
@@ -209,7 +203,7 @@ class Swatch(QPushButton):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.RightButton:
-            self.app.apply(self.color)
+            self.app.create_palette(self.color)
         else:
             super().mousePressEvent(e)
 

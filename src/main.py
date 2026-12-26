@@ -4,6 +4,7 @@ from datetime import date
 import math
 import random
 import sys
+import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import (
@@ -70,7 +71,7 @@ class Main(QWidget):
         self.winter = self.picker = self.toolbox = None  # resizeEvent может прийти раньше, чем они созданы
         self.setWindowTitle(LANG["app_name"])
         self.resize(1280, 780)
-        self.setMinimumSize(1120, 600)
+        self.setMinimumSize(1160, 600)
         self.setFocusPolicy(Qt.StrongFocus)
         self.color = self.selected = random_color(128)
         self.active_swatch = None
@@ -84,7 +85,6 @@ class Main(QWidget):
         self.seed = self.color  # из него строятся палитры
         self.bg_color, self.custom, self.custom_start = None, [], []
         self.showcase = None
-        self._blur = (None, None)
         self.undo_stack, self.redo_stack, self.last_state = [], [], None
         self.screen_picker = None
         self.wave = None
@@ -139,7 +139,7 @@ class Main(QWidget):
             self.chosen,
             self.chosen_code,
             button(LANG["btn_copy"], lambda: self.copy(to_hex(self.selected))),
-            button(LANG["btn_apply"], lambda: self.apply(self.selected), True),
+            button(LANG["btn_apply"], lambda: self.create_palette(self.selected), True),
         ):
             row.addWidget(widget)
         middle.addWidget(self.picked_card, alignment=Qt.AlignHCenter)
@@ -166,6 +166,8 @@ class Main(QWidget):
         self.bg_swatch = Swatch(self, 1)  # невидимый образец: фон под стикером
         self.bg_swatch.hide()
         self.bg_swatch.kind, self.bg_swatch.index = "bg", 0
+        self.flow = QTimer(self, interval=40)
+        self.flow.timeout.connect(self.update)
         self.load_state()
         self.refresh(force_qss=True)
         self.setFocus()
@@ -178,10 +180,8 @@ class Main(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self.picker:
-            self.place_picker()
         if self.toolbox:
-            self.place_tools()
+            self.place_menus()
         if self.winter:
             self.winter.setGeometry(self.rect())
             self.winter.raise_()
@@ -204,23 +204,23 @@ class Main(QWidget):
         box.addWidget(self.editing_target)
 
         row = QHBoxLayout()
-        row.addWidget(button(LANG["btn_picker"], self.toggle_picker))
+        self.picker_button = button(LANG["btn_picker"], self.toggle_picker)
+        row.addWidget(self.picker_button)
         row.addWidget(button(LANG["btn_image"], lambda: self.open_image()))
         box.addLayout(row)
         row = QHBoxLayout()
-        row.addWidget(button(LANG["btn_tools"], self.open_tools))
+        self.tools_button = button(LANG["btn_tools"], self.open_tools)
+        row.addWidget(self.tools_button)
         row.addWidget(button(LANG["btn_screen"], self.pick_screen))
         box.addLayout(row)
 
         row = QHBoxLayout()
-        row.addWidget(button(LANG["btn_bg"], lambda: self.select(
-            tuple(self.bg_color or self.color), self.bg_swatch)))
         self.bg_lock = CheckBox(LANG["lock_bg"])
         self.bg_lock.setFocusPolicy(Qt.NoFocus)
-        self.bg_lock.setFixedWidth(150)  # иначе панель не влезает по ширине
+        self.bg_lock.setFixedWidth(220)
         row.addWidget(self.bg_lock)
+        row.addStretch()
         box.addLayout(row)
-        box.addWidget(button(LANG["btn_make_palette"], self.create_palette, True))
 
         self.new = button(LANG["btn_new_color"], lambda: None, True)
         self.new.pressed.connect(self.press_new)
@@ -316,6 +316,9 @@ class Main(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(button(LANG["add_hue"], self.add_hue))
         row.addWidget(button(LANG["remove_hue"], self.remove_hue))
+        policy = self.custom_row.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)  # место занято всегда: колесо не прыгает
+        self.custom_row.setSizePolicy(policy)
         self.custom_row.hide()
         self.wheel.setMinimumHeight(220)
         v.addWidget(self.harmony)
@@ -361,7 +364,10 @@ class Main(QWidget):
         v.addWidget(button(LANG["lock"], self.toggle_lock))
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
-        box.addWidget(button(LANG["reset_tab"], self.reset_tab))
+        row = QHBoxLayout()
+        row.setContentsMargins(9, 0, 9, 0)
+        row.addWidget(button(LANG["reset_tab"], self.reset_tab))
+        box.addLayout(row)
 
     def change_harmony(self):
         if self.harmony.currentIndex() == 7:
@@ -386,6 +392,12 @@ class Main(QWidget):
         return LANG["edit_history"].format(n=number)
 
     def update_target_indicator(self):
+        flowing = self.active_swatch is not None and self.active_swatch.kind == "bg"
+        if flowing and PREFS["animations"]:
+            self.flow.start()
+        else:
+            self.flow.stop()
+        self.update()
         self.editing_target.setText(self.active_target_text())
         self.big.setLifted(self.active_swatch is None)
         for item in self.findChildren(Swatch):
@@ -578,24 +590,20 @@ class Main(QWidget):
             self.locked[swatch.index] = self.ui_overrides[swatch.index] = tuple(swatch.color)
         self.update_ui_labels()
 
+    def fill_contrast(self):
+        ui = self.ui_palette()
+        self.toolbox.fg.setText(to_hex(ui[2]))
+        self.toolbox.bg.setText(to_hex(ui[1]))
+
     def open_tools(self):
         self.toolbox.setVisible(self.toolbox.isHidden())
         if self.toolbox.isVisible():
-            self.place_tools()
-            ui = self.ui_palette()
-            self.toolbox.fg.setText(to_hex(ui[2]))
-            self.toolbox.bg.setText(to_hex(ui[1]))
-            self.toolbox.raise_()
+            self.toolbox.open_at(self.picker)
+            self.raise_menu(self.toolbox)
+            self.fill_contrast()
             self.toolbox.sync()
-        self.place_picker()
-        self.picker.raise_()
-        if self.winter:
-            self.winter.raise_()
 
-    def place_tools(self):
-        area = self.left.geometry()
-        self.toolbox.setFixedHeight(min(580, area.height()))
-        self.toolbox.move(area.right() + 13, area.top())
+
 
     def fix_ui_contrast(self):
         """Подгоняет «Текст» и «Вторичный» под AA на «Поверхности»."""
@@ -648,7 +656,7 @@ class Main(QWidget):
     def state(self):
         return (self.color, tuple(self.history), dict(self.ui_overrides),
                 dict(self.harmony_overrides), dict(self.shade_overrides),
-                self.seed, self.bg_color, tuple(self.custom))
+                self.seed, self.bg_color, tuple(self.custom), self.harmony_anchor)
 
     def record(self):
         if self.wave:
@@ -666,7 +674,7 @@ class Main(QWidget):
         if not source:
             return
         target.append(self.last_state)
-        color, history, ui, harmony, shades, seed, bg, custom = self.last_state = source.pop()
+        color, history, ui, harmony, shades, seed, bg, custom, anchor = self.last_state = source.pop()
         self.set_base_color(color)
         self.history = list(history)
         for current, saved in ((self.ui_overrides, ui), (self.harmony_overrides, harmony),
@@ -674,6 +682,7 @@ class Main(QWidget):
             current.clear()
             current.update(saved)
         self.seed, self.bg_color, self.custom = seed, bg, list(custom)
+        self.harmony_anchor = anchor
         self.refresh(force_qss=True)
 
     def save_state(self):
@@ -719,11 +728,21 @@ class Main(QWidget):
         super().closeEvent(e)
 
     # ---------- палитры ----------
-    def create_palette(self):
-        color = tuple(self.selected)
+    def create_palette(self, color):
+        """Делает цвет основным и строит из него все палитры."""
+        color = tuple(color)
+        # цвет из показанной гармонии не переставляет цвета внутри неё
+        keep = self.tabs.currentIndex() == 0 and any(
+            not s.isHidden() and tuple(s.color) == color for s in self.chord)
+        anchor = self.harmony_anchor or self.seed
+        harmony = dict(self.harmony_overrides)
         self.set_base_color(color)
+        self.history = [color] + [c for c in self.history if c != color][:9]
         self.seed = color
         self.reset_overrides()
+        if keep:
+            self.harmony_anchor = anchor
+            self.harmony_overrides.update(harmony)
         self.refresh(force_qss=True)
 
     def reset_overrides(self):
@@ -866,24 +885,6 @@ class Main(QWidget):
         self.showcase.raise_()
         self.showcase.sync(self.ui_palette())
 
-    def backdrop(self):
-        """Размытая копия фона и зерно для акриловых панелей."""
-        source = self._get_bg_pixmap()
-        key, data = self._blur
-        if key != source.cacheKey():
-            small = source.scaled(max(1, self.width() // 28), max(1, self.height() // 28),
-                                  Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            soft = small.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            noise = QImage(64, 64, QImage.Format_ARGB32)
-            rnd = random.Random(1)
-            for x in range(64):
-                for y in range(64):
-                    v = 255 if rnd.random() > 0.5 else 0
-                    noise.setPixelColor(x, y, QColor(v, v, v, rnd.randrange(12)))
-            data = (soft, QPixmap.fromImage(noise))
-            self._blur = (source.cacheKey(), data)
-        return data
-
     def open_settings(self):
         dialog = SettingsDialog(self)
         if dialog.exec():
@@ -908,20 +909,33 @@ class Main(QWidget):
     def toggle_picker(self):
         self.picker.setVisible(self.picker.isHidden())
         if self.picker.isVisible():
+            self.picker.open_at(self.toolbox)
+            self.raise_menu(self.picker)
             self.picker.current = None
-            self.place_picker()
-            self.picker.raise_()
             self.picker.sync()
-            if self.winter:
-                self.winter.raise_()
 
-    def place_picker(self):
-        """Ставит палитру рядом с левой панелью."""
-        area = self.left.geometry()
-        # при открытых инструментах палитра встаёт на правую панель, чтобы видеть оба окна
-        busy = self.toolbox is not None and not self.toolbox.isHidden()
-        x = self.width() - self.picker.width() - 24 if busy else area.right() + 13
-        self.picker.move(x, area.top())
+    def raise_menu(self, menu):
+        menu.raise_()
+        if self.winter:
+            self.winter.raise_()
+
+    def place_menus(self):
+        """После изменения окна возвращает меню в допустимую зону."""
+        for menu in (self.picker, self.toolbox):
+            if menu and not menu.isHidden():
+                menu.fit()
+                menu.keep_reachable()
+
+    def summon(self, menu):
+        """Двойной клик по кнопке меню: в центр и целиком."""
+        menu.summon()
+        self.raise_menu(menu)
+        if menu is self.picker:
+            menu.current = None
+            menu.sync()
+        else:
+            self.fill_contrast()
+            menu.sync()
 
     def copy(self, text):
         QApplication.clipboard().setText(text)
@@ -949,6 +963,7 @@ class Main(QWidget):
         self.right.setVisible(self.right.isHidden())
         if self.winter:
             self.winter.raise_()
+        QTimer.singleShot(0, self.place_menus)
 
     def escape(self):
         if self.mosaic and self.mosaic.isVisible():
@@ -1140,7 +1155,7 @@ class Main(QWidget):
     def sync_tools(self, tab=None):
         """Обновляет открытую вкладку, сохраняя пользовательские цвета элементов."""
         tab = self.tabs.currentIndex() if tab is None else tab
-        source = self.seed
+        source = self.harmony_anchor if tab == 0 and self.harmony_anchor else self.seed
         hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in source))
         if tab == 0:
             custom = self.harmony.currentIndex() == 7
@@ -1228,18 +1243,6 @@ class Main(QWidget):
             glow.setColorAt(1, edge)
             p.fillRect(pix.rect(), glow)
 
-        if PREFS["glass"]:  # цветные пятна, чтобы стеклу было что размывать
-            p.setPen(Qt.NoPen)
-            hue = QColor(*under).getHsv()[0]
-            for x, y, shift in ((.12, .72, 40), (.30, .10, -50), (.82, .30, 90), (.66, .92, -90)):
-                spot = QColor.fromHsv((max(hue, 0) + shift) % 360, 170, 235, 130)
-                center = QPointF(self.width() * x, self.height() * y)
-                soft = QRadialGradient(center, 230)  # мягкий край без резкой границы
-                soft.setColorAt(0, spot)
-                spot.setAlpha(0)
-                soft.setColorAt(1, spot)
-                p.setBrush(soft)
-                p.drawEllipse(center, 230, 230)
         p.end()
         self._bg_cache = pix
         self._bg_cache_key = key
@@ -1248,6 +1251,8 @@ class Main(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.drawPixmap(0, 0, self._get_bg_pixmap())
+        if self.active_swatch is not None and self.active_swatch.kind == "bg":
+            self.paint_flow(p)
 
         if self.wave:
             p.setRenderHint(QPainter.Antialiasing)
@@ -1259,11 +1264,38 @@ class Main(QWidget):
             p.setBrush(wave_color)
             p.drawEllipse(QPointF(origin), radius, radius)
 
+    def paint_flow(self, p):
+        """Переливающиеся оттенки: видно, что редактируется фон."""
+        t = time.monotonic() if PREFS["animations"] else 0.0
+        base = tuple(self.bg_color or self.color)
+        tones = (mix(base, (255, 255, 255), 0.55), mix(base, (0, 0, 0), 0.45))
+        hue, sat, val, _ = QColor(*base).getHsv()
+        tones += tuple(QColor.fromHsv((max(hue, 0) + d) % 360, max(sat, 90), max(val, 140))
+                       .getRgb()[:3] for d in (45, -45))
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        radius = max(self.width(), self.height()) * 0.38
+        for i in range(8):
+            speed = 0.35 + 0.07 * i
+            center = QPointF(self.width() * (0.5 + 0.48 * math.sin(t * speed + i * 2.4)),
+                             self.height() * (0.5 + 0.48 * math.cos(t * speed * 0.8 + i * 1.7)))
+            color = QColor(*tones[i % 4])
+            glow = QRadialGradient(center, radius)
+            color.setAlpha(150)
+            glow.setColorAt(0, color)
+            color.setAlpha(0)
+            glow.setColorAt(1, color)
+            p.setBrush(glow)
+            p.drawEllipse(center, radius, radius)
+
     def mousePressEvent(self, e):
         focus = QApplication.focusWidget()
         if isinstance(focus, (QLineEdit, QDoubleSpinBox)):
             focus.clearFocus()
             self.setFocus()
+        # только пустое место: клики по панелям сюда не считаются
+        if e.button() == Qt.LeftButton and self.childAt(e.position().toPoint()) is None:
+            self.select(tuple(self.bg_color or self.color), self.bg_swatch)
         super().mousePressEvent(e)
 
     def select(self, color, swatch=None):
@@ -1283,6 +1315,13 @@ class Main(QWidget):
 
     def eventFilter(self, obj, e):
         """Клавиши ловим на уровне приложения: фокус кнопок им не мешает."""
+        if e.type() == QEvent.MouseButtonDblClick and self.toolbox:
+            if obj is self.picker_button:
+                self.summon(self.picker)
+                return True
+            if obj is self.tools_button:
+                self.summon(self.toolbox)
+                return True
         if obj is self.big and e.type() == QEvent.MouseButtonPress:
             self.select(self.color)
             return True
