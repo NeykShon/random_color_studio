@@ -168,14 +168,8 @@ class Main(QWidget):
         self.picker = ColorPicker(self, LANG["picker_title"])
         self.toolbox = Toolbox(self)
 
-        # Одиночный клик по кнопкам меню ждёт системный интервал двойного клика.
-        # Если приходит MouseButtonDblClick, одиночное действие отменяется.
-        self._menu_click_target = None
-        self._menu_press_target = None
-        self._menu_ignore_release = False
-        self._menu_click_timer = QTimer(self, singleShot=True)
-        self._menu_click_timer.setInterval( QApplication.styleHints().mouseDoubleClickInterval() )
-        self._menu_click_timer.timeout.connect(self._run_pending_menu_click)
+        # Контекстные действия на кнопках меню обрабатываются через ПКМ;
+        # обычный ЛКМ остаётся стандартным одиночным нажатием QPushButton.
         QApplication.instance().installEventFilter(self)
         self.bg_swatch = Swatch(self, 1)  # невидимый образец: фон под стикером
         self.bg_swatch.hide()
@@ -1169,17 +1163,6 @@ class Main(QWidget):
                 menu.fit()
                 menu.keep_reachable()
 
-    def summon(self, menu):
-        """Двойной клик по кнопке меню: в центр и целиком."""
-        menu.summon()
-        self.raise_menu(menu)
-        if menu is self.picker:
-            menu.current = None
-            menu.sync()
-        else:
-            self.fill_contrast()
-            menu.sync()
-
     def copy(self, text):
         QApplication.clipboard().setText(text)
         self.toast(LANG["toast_copied"].format(text=text))
@@ -1557,39 +1540,8 @@ class Main(QWidget):
         )
         self.chosen_code.setText(to_hex(self.selected))
 
-    def _run_pending_menu_click(self):
-        target, self._menu_click_target = self._menu_click_target, None
-        if target is self.picker_button:
-            self.toggle_picker()
-        elif target is self.tools_button:
-            self.open_tools()
-
     def eventFilter(self, obj, e):
         """Клавиши и контекстные действия ловим на уровне приложения."""
-        if obj in (self.picker_button, self.tools_button):
-            if e.type() == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
-                self._menu_press_target = obj
-                obj.setDown(True)
-                return True
-            if e.type() == QEvent.MouseButtonRelease and e.button() == Qt.LeftButton:
-                obj.setDown(False)
-                if self._menu_ignore_release:
-                    self._menu_ignore_release = False
-                    self._menu_press_target = None
-                    return True
-                if self._menu_press_target is obj:
-                    self._menu_click_target = obj
-                    self._menu_click_timer.start()
-                self._menu_press_target = None
-                return True
-            if e.type() == QEvent.MouseButtonDblClick and e.button() == Qt.LeftButton:
-                self._menu_click_timer.stop()
-                self._menu_click_target = None
-                self._menu_press_target = None
-                self._menu_ignore_release = True
-                obj.setDown(False)
-                self.summon(self.picker if obj is self.picker_button else self.toolbox)
-                return True
         if e.type() == QEvent.MouseButtonPress and e.button() == Qt.RightButton and self.toolbox:
             if obj is self.picker_button:
                 self.picker.reset_to_default()
