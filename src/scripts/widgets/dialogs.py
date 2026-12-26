@@ -22,10 +22,12 @@ class SettingsDialog(QDialog):
         self.no_anim.setChecked(not PREFS["animations"])
         self.no_extras = CheckBox(LANG["opt_no_extras"])
         self.no_extras.setChecked(not PREFS["extras"])
+        self.glass = CheckBox(LANG["opt_glass"])
+        self.glass.setChecked(PREFS["glass"])
         self.lang = Segmented([name for _, name in LANGUAGES], lambda: None, 2)
         codes = [code for code, _ in LANGUAGES]
         self.lang.group.button(codes.index(PREFS["lang"])).setChecked(True)
-        for widget in (self.no_anim, self.no_extras, QLabel(LANG["opt_language"]), self.lang):
+        for widget in (self.no_anim, self.no_extras, self.glass, QLabel(LANG["opt_language"]), self.lang):
             box.addWidget(widget)
         row = QHBoxLayout()
         row.addWidget(button(LANG["btn_cancel"], self.reject))
@@ -36,6 +38,7 @@ class SettingsDialog(QDialog):
         return {
             "animations": not self.no_anim.isChecked(),
             "extras": not self.no_extras.isChecked(),
+            "glass": self.glass.isChecked(),
             "lang": LANGUAGES[self.lang.currentIndex()][0],
         }
 
@@ -144,6 +147,7 @@ class ImageDialog(QDialog):
         row.addWidget(help_button("help_image"))
         row.addWidget(button(LANG["from_image"], self.extract))
         row.addWidget(button(LANG["btn_open_image"], self.open_file))
+        row.addWidget(button(LANG["export"], self.export_photo))
         row.addWidget(button(LANG["btn_close"], self.accept, True))
         box.addLayout(row)
 
@@ -153,6 +157,11 @@ class ImageDialog(QDialog):
             LANG["image_filter"] + " (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
         if path and not self.view.load(path):
             self.info.setText(LANG["image_error"])
+
+    def export_photo(self):
+        if self.view.image is not None:
+            colors = tools.dominant(self.view.image)
+            self.app.export_flow([(f"photo_{i}", c) for i, c in enumerate(colors)], self)
 
     def extract(self):
         if self.view.image is None:

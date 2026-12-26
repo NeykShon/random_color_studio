@@ -28,7 +28,8 @@
     "Triad",
     "Tetrad",
     "Square",
-    "Mono"
+    "Mono",
+    "Custom"
   ],
   "shades": [
     "Lighter",
@@ -113,5 +114,51 @@
   "help_right": "Harmonies, shades and the UI preview are built from the main color.\n\nLeft click a swatch to edit it, right click to make it the main color.\n\nOn the UI tab you can raise text contrast to AA and lock a role so it stays when the main color changes.",
   "help_picker": "Square: saturation across, brightness down. The strip below sets the hue. The palette changes the edited color.",
   "help_tools": "Contrast shows how readable text is on a background. AA: at least 4.5:1, AAA: at least 7:1.\n\nVision shows the palette with types of color blindness.\n\nExport saves the palette as CSS, JSON, GPL or PNG.",
-  "help_image": "Click the image to put a color into the edited one. “Palette from image” finds the main colors and adds them to history."
+  "help_image": "Click the image to put a color into the edited one. “Palette from image” finds the main colors and adds them to history.",
+  "opt_glass": "Acrylic glass",
+  "btn_bg": "Background",
+  "lock_bg": "Lock background",
+  "edit_bg": "Editing: Workspace background",
+  "btn_make_palette": "Build palette from this color",
+  "reset_tab": "Reset this tab",
+  "add_hue": "+ hue",
+  "remove_hue": "− hue",
+  "zoom": "Large preview",
+  "zoom_title": "UI example",
+  "preview_title": "Palette preview",
+  "import": "Import palette…",
+  "import_error": "No palette found in the file",
+  "kinds": [
+    "UI",
+    "Harmony",
+    "Shades",
+    "History"
+  ],
+  "demo": [
+    "Overview",
+    "Orders",
+    "Clients",
+    "Reports",
+    "Settings",
+    "Dashboard",
+    "Weekly summary",
+    "Users",
+    "Activity",
+    "Revenue",
+    "Number",
+    "Status",
+    "Total",
+    "Paid",
+    "Pending",
+    "Table",
+    "Find a client",
+    "Get notifications",
+    "Daily",
+    "Weekly",
+    "Form",
+    "A new update is ready to install.",
+    "Save",
+    "Cancel",
+    "Disabled"
+  ]
 }

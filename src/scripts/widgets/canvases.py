@@ -1,7 +1,7 @@
 import math
 import random
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import Signal, QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -78,9 +78,28 @@ class UIPreview(QWidget):
 
 
 class Wheel(QWidget):
+    grabbed = Signal(int)
+    dragged = Signal(int, float)
+
+    def angle_at(self, pos):
+        dx, dy = pos.x() - self.width() / 2, self.height() / 2 - pos.y()
+        return (math.degrees(math.atan2(dy, dx)) - 90) % 360
+
+    def mousePressEvent(self, e):
+        angle = self.angle_at(e.position())
+        gap = lambda i: abs((self.points[i][0] - angle + 180) % 360 - 180)  # noqa: E731
+        self.held = min(range(len(self.points)), key=gap) if self.points else None
+        if self.held is not None:
+            self.grabbed.emit(self.held)
+
+    def mouseMoveEvent(self, e):
+        if self.held is not None:
+            self.dragged.emit(self.held, self.angle_at(e.position()))
+
     def __init__(self):
         super().__init__()
         self.points = []
+        self.held = None
         self.setMinimumHeight(260)
 
     def paintEvent(self, _):
@@ -342,7 +361,7 @@ class ColorSticker(QLabel):
             easingCurve=QEasingCurve.OutCubic,
         )
         self._anim.valueChanged.connect(self._set_lift_value)
-        self.setFixedSize(296, 296)
+        self.setFixedSize(332, 332)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(LANG["sticker_tooltip"])
 
@@ -373,7 +392,7 @@ class ColorSticker(QLabel):
 
         p.translate(self.width() / 2 - 4 * t, self.height() / 2 - 7 * t)
         p.rotate(-5 + 1.5 * t)
-        scale = 1.0 + 0.03 * t
+        scale = (1.0 + 0.03 * t) * 1.14
         p.scale(scale, scale)
 
         rect = QRectF(-112, -112, 224, 224)
