@@ -1,5 +1,5 @@
-from PySide6.QtCore import QPoint, QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QPainterPath, QPen, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QPoint, QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QPainterPath, QPen, QColor, QLinearGradient, QPainter, QPolygonF, QPalette
 from PySide6.QtWidgets import (
     QLineEdit,
     QAbstractSpinBox,
@@ -18,6 +18,34 @@ from PySide6.QtWidgets import (
 
 from scripts.color_math import luminance, to_hex
 from scripts.settings import LANG, PREFS
+
+
+class HexLineEdit(QLineEdit):
+    """Поле HEX: знак # рисуется отдельно и не входит в редактируемый текст."""
+    pasteRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMaxLength(6)
+        self.setTextMargins(24, 0, 4, 0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
+        painter.drawText(8, 0, 14, self.height(), Qt.AlignVCenter | Qt.AlignLeft, "#")
+        painter.end()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_V and event.modifiers() & Qt.ControlModifier:
+            self.pasteRequested.emit()
+            return
+        if event.text() == "#":
+            return
+        if self.cursorPosition() == 0 and not self.hasSelectedText():
+            if event.key() in (Qt.Key_Backspace, Qt.Key_Left):
+                return
+        super().keyPressEvent(event)
 
 
 def button(text, slot, primary=False):
@@ -67,18 +95,26 @@ class CardFrame(QFrame):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(Qt.NoPen)
         p.setBrush(self._bg)
-        p.drawRoundedRect(QRectF(self.rect()), 5, 5)
+        p.drawRoundedRect(rect, 5, 5)
+        # Видимая внутренняя тень по периметру: не зависит от того,
+        # обрезает ли родительская разметка внешнюю область QGraphicsEffect.
+        for width, alpha, inset in ((7, 12, 3.5), (5, 20, 2.5), (3, 28, 1.5), (1, 38, 0.8)):
+            path = QPainterPath()
+            path.addRoundedRect(rect.adjusted(inset, inset, -inset, -inset), 4, 4)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, alpha), width))
+            p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 24), 1))
+        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+        p.end()
 
 
 def card(parent, width):
     frame = CardFrame(parent)
     frame.setFixedWidth(width)
-    # Тень относится к внешней границе панели, а не к её дочерним элементам.
-    shadow = QGraphicsDropShadowEffect(blurRadius=24, xOffset=0, yOffset=3)
-    shadow.setColor(QColor(0, 0, 0, 85))
-    frame.setGraphicsEffect(shadow)
     return frame
 
 

@@ -157,5 +157,7 @@
     "Save",
     "Cancel",
     "Disabled"
-  ]
+  ],
+  "hex_remaining": "Remaining: {n}",
+  "btn_paste": "Paste"
 }
