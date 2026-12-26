@@ -70,23 +70,14 @@ class CardFrame(QFrame):
         p.setPen(Qt.NoPen)
         p.setBrush(self._bg)
         p.drawRoundedRect(QRectF(self.rect()), 5, 5)
-        for item in self.findChildren(QWidget):
-            # Тени рисуются только у границ вложенных элементов, не у кнопок.
-            if not isinstance(item, (QLineEdit, QAbstractSpinBox)):
-                continue
-            if isinstance(item.parent(), QAbstractSpinBox) or item.visibleRegion().isEmpty():
-                continue
-            rect = QRectF(item.rect()).translated(item.mapTo(self, QPoint(0, 0)))
-            for grow, alpha in ((2.5, 14), (1.5, 20), (0.5, 28)):  # мягкий край
-                p.setBrush(QColor(0, 0, 0, alpha))
-                p.drawRoundedRect(rect.adjusted(-grow, -grow + 2, grow, grow + 2), 6, 6)
 
 
 def card(parent, width):
     frame = CardFrame(parent)
     frame.setFixedWidth(width)
-    shadow = QGraphicsDropShadowEffect(blurRadius=48, xOffset=0, yOffset=12)
-    shadow.setColor(QColor(0, 0, 0, 110))
+    # Тень относится к внешней границе панели, а не к её дочерним элементам.
+    shadow = QGraphicsDropShadowEffect(blurRadius=24, xOffset=0, yOffset=3)
+    shadow.setColor(QColor(0, 0, 0, 85))
     frame.setGraphicsEffect(shadow)
     return frame
 
