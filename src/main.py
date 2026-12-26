@@ -1,4 +1,5 @@
 import colorsys
+import copy
 import json
 from datetime import date
 import math
@@ -19,6 +20,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QFileDialog,
+    QAbstractButton,
     QAbstractSpinBox,
     QApplication,
     QDoubleSpinBox,
@@ -57,7 +59,7 @@ from scripts.widgets.picker import ColorPicker
 from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
 from scripts.widgets.toolbox import Toolbox
 from scripts.tools import NAMES, export, fix_contrast, load
-from scripts.widgets.studio import PreviewDialog, Showcase
+from scripts.widgets.studio import PreviewDialog
 from scripts.settings import DATA_DIR
 
 
@@ -85,7 +87,6 @@ class Main(QWidget):
         self.locked, self.favorites = {}, []
         self.seed = self.color  # из него строятся палитры
         self.bg_color, self.custom, self.custom_start = None, [], []
-        self.showcase = None
         self.undo_stack, self.redo_stack, self.last_state = [], [], None
         self.screen_picker = None
         self.wave = None
@@ -400,8 +401,8 @@ class Main(QWidget):
             grid.addWidget(s, i // 3 * 2 + 1, i % 3)
             self.roles.append((s, label, name))
         v.addLayout(grid)
-        v.addWidget(button(LANG["zoom"], self.open_showcase))
         v.addWidget(button(LANG["fix_ui"], self.fix_ui_contrast, True))
+        v.addWidget(button(LANG["fix_ui_aaa"], lambda: self.fix_ui_contrast(7.0), True))
         v.addWidget(button(LANG["lock"], self.toggle_lock))
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
@@ -453,19 +454,20 @@ class Main(QWidget):
 
         self.update()
         self.editing_target.setText(self.active_target_text())
-        self.big.setLifted(self.active_swatch is None)
+        self.big.setLifted(self.active_swatch is None or self.active_swatch.kind == "bg")
         for item in self.findChildren(Swatch):
             item.sync_active_state()
         self.picker.sync()
         if self.toolbox:
             self.toolbox.sync()
-        if self.showcase and self.showcase.isVisible():
-            self.showcase.sync(self.ui_palette())
 
     def _fade_bg_flow(self, target, duration):
-        self.flow_anim.stop()
         if target > 0 or self.flow_opacity > 0.001:
             self.flow.start()
+        if (PREFS["animations"] and self.flow_anim.state() == QVariantAnimation.Running
+                and self.flow_anim.endValue() == float(target)):
+            return  # повторное обновление не перезапускает плавный переход
+        self.flow_anim.stop()
         if not PREFS["animations"]:
             self.flow_opacity = float(target)
             if target <= 0:
@@ -481,7 +483,8 @@ class Main(QWidget):
         self.flow_opacity = float(value)
         if self.flow_opacity <= 0.001:
             self.flow_opacity = 0.0
-            self.flow.stop()
+            if self.flow_anim.endValue() <= 0:  # гасим таймер только в конце затухания
+                self.flow.stop()
         self.update()
 
     def _set_bg_surface_color(self, color):
@@ -500,10 +503,13 @@ class Main(QWidget):
             self._bg_cache_key = None
             self.update()
             return
+        anim = self.bg_color_anim
+        if anim.state() == QVariantAnimation.Running and anim.endValue() == QColor(*target):
+            return
+        anim.stop()
         start = tuple(self._display_bg_color)
         if start == target:
             return
-        self.bg_color_anim.stop()
         self.bg_color_anim.setDuration(320)
         self.bg_color_anim.setStartValue(QColor(*start))
         self.bg_color_anim.setEndValue(QColor(*target))
@@ -742,6 +748,11 @@ class Main(QWidget):
             return
 
         swatch = self.active_swatch
+        if swatch.kind == "history":
+            self.selected = tuple(swatch.color)
+            self.toast(LANG["history_readonly"])
+            self.refresh()
+            return
         self.selected = color
         if swatch.kind == "bg":
             self.bg_color = color
@@ -770,8 +781,6 @@ class Main(QWidget):
             self.update_ui_labels()
         elif swatch.kind == "shade":
             self.shade_overrides[swatch.index] = color
-        elif swatch.kind == "history" and swatch.index < len(self.history):
-            self.history[swatch.index] = color
 
         self.refresh(editor=editor, tools=False, force_qss=False)
 
@@ -783,6 +792,7 @@ class Main(QWidget):
             dialog.open_file()
         else:
             dialog.view.set_image(image)
+            dialog.extract()
         dialog.exec()
         dialog.deleteLater()
 
@@ -820,18 +830,19 @@ class Main(QWidget):
 
 
 
-    def fix_ui_contrast(self):
-        """Подгоняет «Текст» и «Вторичный» под AA на «Поверхности»."""
+    def fix_ui_contrast(self, target=4.5):
+        """Подгоняет «Текст» и «Вторичный» под AA или AAA на «Поверхности»."""
         colors = self.ui_palette()
         passed = True
         for i in (2, 3):
             if i not in self.locked:
-                self.ui_overrides[i] = colors[i] = fix_contrast(colors[i], colors[1])
-            passed = passed and contrast(colors[i], colors[1]) >= 4.5
+                self.ui_overrides[i] = colors[i] = fix_contrast(colors[i], colors[1], target)
+            passed = passed and contrast(colors[i], colors[1]) >= target
         if self.active_swatch is not None and self.active_swatch.kind == "ui":
             self.selected = colors[self.active_swatch.index]
         self.refresh()
-        self.toast(LANG["ui_fixed" if passed else "ui_locked"])
+        level = "AAA" if target >= 7 else "AA"
+        self.toast(LANG["ui_fixed" if passed else "ui_locked"].format(level=level))
 
     def load_favorite(self, item):
         colors = [tuple(c) for c in item["colors"]]
@@ -969,16 +980,7 @@ class Main(QWidget):
             self.custom = shifted
             self.custom_start = list(shifted)
 
-        # Применение цвета правой кнопкой меняет основной цвет и палитры,
-        # но не должно неявно менять текущий фон даже при снятой фиксации.
-        previous_background = tuple(
-            self.bg_color or getattr(self, "_display_bg_color", None) or self.color
-        )
-        self.set_base_color(color)
-        self.bg_color = previous_background
-        self._display_bg_color = previous_background
-        self._bg_cache = None
-        self._bg_cache_key = None
+        self.set_base_color(color)  # незакреплённый фон следует за цветом
         self.history = [color] + [c for c in self.history if c != color][:9]
         self.seed = color
         self.reset_overrides()
@@ -1132,33 +1134,59 @@ class Main(QWidget):
         self.ui_colors, self.active_swatch, self.selected = None, None, self.color
         self.refresh(force_qss=True)
 
-    def open_showcase(self):
-        if self.showcase is None:
-            self.showcase = Showcase(self)
-        self.showcase.show()
-        self.showcase.raise_()
-        self.showcase.sync(self.ui_palette())
-
     def open_settings(self):
         dialog = SettingsDialog(self)
         if dialog.exec():
-            save_prefs(dialog.values())
-            QTimer.singleShot(0, self.rebuild)
+            self.apply_settings(dialog.values())
         dialog.deleteLater()
 
-    def rebuild(self):
-        """Пересоздаёт окно, чтобы применить настройки, сохраняя цвета."""
-        self.save_state()
-        self.recorder.stop()
-        window = Main()
-        window.setGeometry(self.geometry())
-        QApplication.instance().removeEventFilter(self)
-        QApplication.instance().main_window = window
-        window.show()
-        if self.isMaximized():
-            window.showMaximized()
-        self.close()
-        self.deleteLater()
+    def apply_settings(self, values):
+        """Применяет настройки прямо в открытом окне."""
+        old = copy.deepcopy(LANG)
+        save_prefs(values)
+        self.retranslate(old)
+        if PREFS["extras"] and is_winter_holiday() and not self.winter:
+            self.winter = WinterOverlay(self)
+            self.winter.setGeometry(self.rect())
+            self.winter.show()
+        elif not PREFS["extras"] and self.winter:
+            self.winter.timer.stop()
+            self.winter.hide()
+            self.winter.deleteLater()
+            self.winter = None
+        if self.winter:
+            if PREFS["animations"]:
+                self.winter.timer.start()
+            else:
+                self.winter.timer.stop()
+        self.spread.valueChanged.emit(self.spread.value())  # подпись на новом языке
+        self.update_hex_counter()
+        self.refresh(force_qss=True)
+
+    def retranslate(self, old):
+        """Заменяет тексты уже созданных виджетов: прежний язык -> новый."""
+        words = {}
+        for key, was in old.items():
+            now = LANG.get(key)
+            if isinstance(was, str):
+                words[was] = now
+            elif isinstance(was, list):
+                words.update(zip(was, now))
+        for w in [self] + self.findChildren(QWidget):
+            if isinstance(w, (QLabel, QAbstractButton)) and w.text() in words:
+                w.setText(words[w.text()])
+            if isinstance(w, QLineEdit) and w.placeholderText() in words:
+                w.setPlaceholderText(words[w.placeholderText()])
+            if w.toolTip() in words:
+                w.setToolTip(words[w.toolTip()])
+            if w.windowTitle() in words:
+                w.setWindowTitle(words[w.windowTitle()])
+            if isinstance(w, QTabWidget):
+                for i in range(w.count()):
+                    w.setTabText(i, words.get(w.tabText(i), w.tabText(i)))
+            w.update()
+        self.roles = [(s, label, LANG["ui_roles"][i]) for i, (s, label, _) in enumerate(self.roles)]
+        self.status.clear()
 
     def toggle_picker(self):
         self.picker.setVisible(self.picker.isHidden())
@@ -1311,6 +1339,8 @@ class Main(QWidget):
             self.sync_oklch()
         if tools:
             self.sync_tools()
+        if not self.wave:
+            self.animate_bg_surface(self.bg_color or self.color)
         self.update_target_indicator()
         self.show_selected()
         if self.winter:

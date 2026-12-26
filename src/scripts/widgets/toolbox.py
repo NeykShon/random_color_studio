@@ -72,7 +72,6 @@ class Toolbox(FloatingPanel):
         self.result = QLabel(alignment=Qt.AlignCenter)
         box.addWidget(self.sample)
         box.addWidget(self.result)
-        box.addWidget(button(LANG["contrast_fix"], self.fix, True))
         box.addWidget(button(LANG["contrast_apply"], self.apply_fg))
         box.addStretch()
         self.check()
@@ -91,10 +90,6 @@ class Toolbox(FloatingPanel):
         marks = "   ".join(f"{name} {'✓' if ratio >= need else '✗'}"
                            for name, need in (("AA", 4.5), ("AAA", 7)))
         self.result.setText(f"{ratio:.2f}:1    {marks}")
-
-    def fix(self):
-        if self.pair():
-            self.fg.setText(to_hex(tools.fix_contrast(*self.pair())))
 
     def apply_fg(self):
         if self.pair():

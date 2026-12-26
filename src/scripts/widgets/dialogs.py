@@ -152,7 +152,11 @@ class ImageDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(
             self, LANG["btn_open_image"], "",
             LANG["image_filter"] + " (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
-        if path and not self.view.load(path):
+        if not path:
+            return
+        if self.view.load(path):
+            self.extract()  # палитра картинки сразу попадает в историю
+        else:
             self.info.setText(LANG["image_error"])
 
     def export_photo(self):
@@ -167,13 +171,16 @@ class ImageDialog(QDialog):
             widget = self.colors.takeAt(0).widget()
             widget.hide()
             widget.deleteLater()
-        for color in tools.dominant(self.view.image):
+        colors = tools.dominant(self.view.image)
+        for color in colors:
             b = button(to_hex(color), lambda c=color: self.pick(c))
             ink = "#000" if sum(color) > 384 else "#fff"
             b.setStyleSheet(f"QPushButton {{ background:{to_hex(color)}; color:{ink} }}")
             self.colors.addWidget(b)
-            self.app.history = [color] + [c for c in self.app.history if c != color][:9]
+        rest = [c for c in self.app.history if c not in colors]
+        self.app.history = (colors + rest)[:10]
         self.app.refresh(tools=False)
+        self.app.save_state()
 
     def pick(self, color):
         self.app.put_color(color)
