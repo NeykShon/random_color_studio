@@ -28,16 +28,20 @@ class FloatingPanel(CardFrame):
         self.content = QVBoxLayout(self.body)
         self.content.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.body, 1)
-        shadow = QGraphicsDropShadowEffect(blurRadius=22, xOffset=0, yOffset=4)
-        shadow.setColor(QColor(0, 0, 0, 85))
+        shadow = QGraphicsDropShadowEffect(blurRadius=26, xOffset=0, yOffset=4)
+        shadow.setColor(QColor(0, 0, 0, 115))
         self.setGraphicsEffect(shadow)
         self.setCursor(Qt.ArrowCursor)
         self.hide()
 
     def free_area(self):
-        """Рабочая область справа от левой панели, включая область правой панели."""
+        """Свободная колонка между левой и правой закреплёнными панелями."""
         left = self.app.left.geometry().right() + 1 + GAP
-        return QRect(left, 24, max(1, self.app.width() - 24 - left), self.app.height() - 48)
+        if self.app.right is not None and not self.app.right.isHidden():
+            right = self.app.right.geometry().left() - GAP
+        else:
+            right = self.app.width() - 24
+        return QRect(left, 24, max(1, right - left), max(1, self.app.height() - 48))
 
     def fit(self, height=None):
         width = min(self.full_w, self.free_area().width())
@@ -52,11 +56,12 @@ class FloatingPanel(CardFrame):
         self.keep_reachable()
 
     def keep_reachable(self, pos=None):
-        """Не даёт залезть на правую панель и оставляет край шапки на экране."""
+        """Удерживает меню внутри свободной области между боковыми панелями."""
         pos = pos or self.pos()
-        limit = self.free_area().x() + self.free_area().width()
-        x = min(max(pos.x(), 60 - self.width()), limit - self.width())
-        y = min(max(pos.y(), 0), self.app.height() - HEADER)
+        area = self.free_area()
+        max_x = area.right() - self.width() + 1
+        x = min(max(pos.x(), area.left()), max(area.left(), max_x))
+        y = min(max(pos.y(), area.top()), max(area.bottom() - HEADER + 1, area.top()))
         self.move(x, y)
 
     def open_at(self, other):
@@ -130,7 +135,8 @@ class FloatingPanel(CardFrame):
         self.user_pos = None
         self.toggle_fold(False)
         area = self.free_area()
-        self.move(area.center() - QPoint(self.width() // 2, self.height() // 2))
+        target = area.center() - QPoint(self.width() // 2, self.height() // 2)
+        self.keep_reachable(target)
         self.raise_()
 
     def eventFilter(self, obj, e):

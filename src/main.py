@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QDoubleSpinBox,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -129,6 +130,11 @@ class Main(QWidget):
         middle.addStretch()
 
         self.picked_card = CardFrame(self)
+        picked_shadow = QGraphicsDropShadowEffect(self.picked_card)
+        picked_shadow.setBlurRadius(24)
+        picked_shadow.setOffset(0, 4)
+        picked_shadow.setColor(QColor(0, 0, 0, 115))
+        self.picked_card.setGraphicsEffect(picked_shadow)
         row = QHBoxLayout(self.picked_card)
         self.chosen = QLabel()
         self.chosen.setFixedSize(36, 36)
@@ -162,6 +168,14 @@ class Main(QWidget):
         self.picker = ColorPicker(self, LANG["picker_title"])
         self.toolbox = Toolbox(self)
 
+        # Одиночный клик по кнопкам меню ждёт системный интервал двойного клика.
+        # Если приходит MouseButtonDblClick, одиночное действие отменяется.
+        self._menu_click_target = None
+        self._menu_press_target = None
+        self._menu_ignore_release = False
+        self._menu_click_timer = QTimer(self, singleShot=True)
+        self._menu_click_timer.setInterval( QApplication.styleHints().mouseDoubleClickInterval() )
+        self._menu_click_timer.timeout.connect(self._run_pending_menu_click)
         QApplication.instance().installEventFilter(self)
         self.bg_swatch = Swatch(self, 1)  # невидимый образец: фон под стикером
         self.bg_swatch.hide()
@@ -209,14 +223,20 @@ class Main(QWidget):
         self.hex.returnPressed.connect(self.enter_hex)
         self.hex.textChanged.connect(self.update_hex_counter)
         self.hex.pasteRequested.connect(self.paste_hex)
+        # Не сжимаем HEX-поле дополнительными элементами: строка ввода
+        # сохраняет исходную ширину, а счётчик и вставка вынесены ниже.
         row = QHBoxLayout()
         row.addWidget(self.hex, 1)
-        self.hex_counter = QLabel(LANG["hex_remaining"].format(n=6), objectName="muted")
-        self.hex_counter.setMinimumWidth(76)
-        row.addWidget(self.hex_counter)
-        row.addWidget(button(LANG["btn_paste"], self.paste_hex))
         row.addWidget(help_button("help_left"))
         box.addLayout(row)
+        hex_tools = QHBoxLayout()
+        self.hex_counter = QLabel(LANG["hex_remaining"].format(n=6), objectName="muted")
+        hex_tools.addWidget(self.hex_counter)
+        hex_tools.addStretch(1)
+        self.paste_hex_button = button(LANG["btn_paste"], self.paste_hex)
+        self.paste_hex_button.setFixedHeight(28)
+        hex_tools.addWidget(self.paste_hex_button)
+        box.addLayout(hex_tools)
         self.hex_error_timer = QTimer(self, singleShot=True, interval=1600)
         self.hex_error_timer.timeout.connect(self.clear_invalid_hex)
         self.hex_blink_timer = QTimer(self, interval=170)
@@ -1537,8 +1557,39 @@ class Main(QWidget):
         )
         self.chosen_code.setText(to_hex(self.selected))
 
+    def _run_pending_menu_click(self):
+        target, self._menu_click_target = self._menu_click_target, None
+        if target is self.picker_button:
+            self.toggle_picker()
+        elif target is self.tools_button:
+            self.open_tools()
+
     def eventFilter(self, obj, e):
         """Клавиши и контекстные действия ловим на уровне приложения."""
+        if obj in (self.picker_button, self.tools_button):
+            if e.type() == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
+                self._menu_press_target = obj
+                obj.setDown(True)
+                return True
+            if e.type() == QEvent.MouseButtonRelease and e.button() == Qt.LeftButton:
+                obj.setDown(False)
+                if self._menu_ignore_release:
+                    self._menu_ignore_release = False
+                    self._menu_press_target = None
+                    return True
+                if self._menu_press_target is obj:
+                    self._menu_click_target = obj
+                    self._menu_click_timer.start()
+                self._menu_press_target = None
+                return True
+            if e.type() == QEvent.MouseButtonDblClick and e.button() == Qt.LeftButton:
+                self._menu_click_timer.stop()
+                self._menu_click_target = None
+                self._menu_press_target = None
+                self._menu_ignore_release = True
+                obj.setDown(False)
+                self.summon(self.picker if obj is self.picker_button else self.toolbox)
+                return True
         if e.type() == QEvent.MouseButtonPress and e.button() == Qt.RightButton and self.toolbox:
             if obj is self.picker_button:
                 self.picker.reset_to_default()
@@ -1547,13 +1598,6 @@ class Main(QWidget):
             if obj is self.tools_button:
                 self.toolbox.reset_to_default()
                 self.raise_menu(self.toolbox)
-                return True
-        if e.type() == QEvent.MouseButtonDblClick and self.toolbox:
-            if obj is self.picker_button:
-                self.summon(self.picker)
-                return True
-            if obj is self.tools_button:
-                self.summon(self.toolbox)
                 return True
         if obj is self.big and e.type() == QEvent.MouseButtonPress:
             self.select(self.color)
@@ -1571,7 +1615,7 @@ class Main(QWidget):
             self.escape()
         elif isinstance(focus, (QLineEdit, QDoubleSpinBox)):
             return False
-        elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+        elif key == Qt.Key_Space:
             if not e.isAutoRepeat():
                 self.generate()
         elif key == Qt.Key_C or native == 67:
