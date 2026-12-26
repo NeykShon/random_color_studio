@@ -71,7 +71,8 @@ class CardFrame(QFrame):
         p.setBrush(self._bg)
         p.drawRoundedRect(QRectF(self.rect()), 5, 5)
         for item in self.findChildren(QWidget):
-            if not isinstance(item, (QPushButton, QLineEdit, QAbstractSpinBox)):
+            # Тени рисуются только у границ вложенных элементов, не у кнопок.
+            if not isinstance(item, (QLineEdit, QAbstractSpinBox)):
                 continue
             if isinstance(item.parent(), QAbstractSpinBox) or item.visibleRegion().isEmpty():
                 continue

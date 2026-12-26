@@ -375,7 +375,7 @@ class ColorSticker(QLabel):
         self.lifted = state
         self._anim.stop()
         if not PREFS["animations"]:
-            self._set_lift_value(1.0 if state else 0.0)
+            # Отключённые анимации не должны менять сам стикер при выборе фона.
             return
         self._anim.setStartValue(self._lift)
         self._anim.setEndValue(1.0 if state else 0.0)
@@ -391,8 +391,8 @@ class ColorSticker(QLabel):
         t = self._lift
 
         p.translate(self.width() / 2 - 4 * t, self.height() / 2 - 7 * t)
-        p.rotate(-5 + 1.5 * t)
-        scale = (1.0 + 0.03 * t) * 1.14
+        p.rotate(-5 * t)
+        scale = 1.0 + 0.03 * t
         p.scale(scale, scale)
 
         rect = QRectF(-112, -112, 224, 224)
