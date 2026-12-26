@@ -171,7 +171,15 @@ class Main(QWidget):
         self.flow_opacity = 0.0
         self.flow_anim = QVariantAnimation(self, duration=850, easingCurve=QEasingCurve.OutCubic)
         self.flow_anim.valueChanged.connect(self._set_flow_opacity)
+        # Отдельная анимация самого фона: градиентная картинка перерисовывается
+        # по промежуточному цвету, а не мгновенно подменяется новым pixmap.
+        self._display_bg_color = tuple(self.bg_color or self.color)
+        self.bg_color_anim = QVariantAnimation(self, duration=320, easingCurve=QEasingCurve.InOutCubic)
+        self.bg_color_anim.valueChanged.connect(self._set_bg_surface_color)
+        self.bg_restore_timer = QTimer(self, singleShot=True, interval=2000)
+        self.bg_restore_timer.timeout.connect(self._restore_bg_flow)
         self.load_state()
+        self._display_bg_color = tuple(self.bg_color or self.color)
         # При включении закрепления фиксируем текущий видимый цвет фона.
         # Подключаем после load_state, чтобы восстановление настроек не считалось действием пользователя.
         self.bg_lock.toggled.connect(self.toggle_bg_lock)
@@ -398,26 +406,25 @@ class Main(QWidget):
         return LANG["edit_history"].format(n=number)
 
     def update_target_indicator(self):
+        """Плавно показывает перелив только пока фон выбран для редактирования."""
         flowing = self.active_swatch is not None and self.active_swatch.kind == "bg"
-        if flowing and PREFS["animations"]:
-            self.flow.start()
-            if self.flow_anim.endValue() != 1.0:
-                self.flow_anim.stop()
-                self.flow_anim.setDuration(850)
-                self.flow_anim.setStartValue(self.flow_opacity)
-                self.flow_anim.setEndValue(1.0)
-                QTimer.singleShot(180, self.flow_anim.start)
-        elif PREFS["animations"] and self.flow_opacity > 0.0:
-            self.flow.stop()
-            self.flow_anim.stop()
-            self.flow_anim.setDuration(180)
-            self.flow_anim.setStartValue(self.flow_opacity)
-            self.flow_anim.setEndValue(0.0)
-            self.flow_anim.start()
-        else:
+        if not PREFS["animations"]:
+            self.bg_restore_timer.stop()
             self.flow.stop()
             self.flow_anim.stop()
             self.flow_opacity = 0.0
+        elif flowing:
+            # Если только что меняли цвет, выдерживаем оставшуюся паузу.
+            if self.bg_restore_timer.isActive():
+                self.flow.stop()
+                self.flow_anim.stop()
+                self.flow_opacity = 0.0
+            else:
+                self._fade_bg_flow(1.0, 850)
+        else:
+            self.bg_restore_timer.stop()
+            self._fade_bg_flow(0.0, 260)
+
         self.update()
         self.editing_target.setText(self.active_target_text())
         self.big.setLifted(self.active_swatch is None)
@@ -429,26 +436,65 @@ class Main(QWidget):
         if self.showcase and self.showcase.isVisible():
             self.showcase.sync(self.ui_palette())
 
+    def _fade_bg_flow(self, target, duration):
+        self.flow_anim.stop()
+        if target > 0:
+            self.flow.start()
+        self.flow_anim.setDuration(duration)
+        self.flow_anim.setStartValue(self.flow_opacity)
+        self.flow_anim.setEndValue(float(target))
+        self.flow_anim.start()
+
     def _set_flow_opacity(self, value):
         self.flow_opacity = float(value)
+        if self.flow_opacity <= 0.001 and not (
+            self.active_swatch and self.active_swatch.kind == "bg"
+            and self.bg_restore_timer.isActive()
+        ):
+            self.flow.stop()
         self.update()
 
-    def animate_bg_change(self):
-        """Коротко убирает перелив после смены цвета и возвращает его медленнее."""
-        if not PREFS["animations"] or not (self.active_swatch and self.active_swatch.kind == "bg"):
+    def _set_bg_surface_color(self, color):
+        self._display_bg_color = (color.red(), color.green(), color.blue())
+        self._bg_cache = None
+        self._bg_cache_key = None
+        self.update()
+
+    def animate_bg_surface(self, target):
+        """Анимирует именно цвет основы фонового изображения."""
+        target = tuple(target)
+        if not PREFS["animations"]:
+            self.bg_color_anim.stop()
+            self._display_bg_color = target
+            self._bg_cache = None
+            self._bg_cache_key = None
+            self.update()
             return
+        start = tuple(self._display_bg_color)
+        if start == target:
+            return
+        self.bg_color_anim.stop()
+        self.bg_color_anim.setDuration(320)
+        self.bg_color_anim.setStartValue(QColor(*start))
+        self.bg_color_anim.setEndValue(QColor(*target))
+        self.bg_color_anim.start()
+
+    def animate_bg_change(self):
+        """Убирает перелив на время редактирования и возвращает через 2 секунды."""
+        target = tuple(self.bg_color or self.color)
+        self.animate_bg_surface(target)
+        if not PREFS["animations"]:
+            return
+        self.bg_restore_timer.start(2000)
         self.flow_anim.stop()
-        self.flow_anim.setDuration(180)
-        self.flow_anim.setStartValue(self.flow_opacity)
-        self.flow_anim.setEndValue(0.0)
-        self.flow_anim.start()
-        def bring_back():
-            if self.active_swatch and self.active_swatch.kind == "bg" and PREFS["animations"]:
-                self.flow_anim.setDuration(1050)
-                self.flow_anim.setStartValue(self.flow_opacity)
-                self.flow_anim.setEndValue(1.0)
-                self.flow_anim.start()
-        QTimer.singleShot(220, bring_back)
+        self.flow.stop()
+        self.flow_opacity = 0.0
+        self.update()
+
+    def _restore_bg_flow(self):
+        if (PREFS["animations"] and self.active_swatch
+                and self.active_swatch.kind == "bg"):
+            self._fade_bg_flow(1.0, 1050)
 
     def generate(self, origin=None):
         if self.wave:
@@ -493,6 +539,11 @@ class Main(QWidget):
         self.wave[3] = value
         current = mix(start_col, target_col, value)
         self.set_base_color(current)
+        # В большой цветовой волне фон уже имеет собственную анимацию;
+        # синхронизируем с ней статическую градиентную основу без второго tween.
+        self._display_bg_color = tuple(self.bg_color or current)
+        self._bg_cache = None
+        self._bg_cache_key = None
         self.refresh(editor=False, tools=True, force_qss=False)
 
     def wave_end(self):
@@ -517,10 +568,16 @@ class Main(QWidget):
             self.bg_color = None
         self._bg_cache = None
         self._bg_cache_key = None
+        self.animate_bg_surface(self.bg_color or self.color)
         self.update()
 
     def apply(self, color):
         self.set_base_color(color)
+        # Финал большой волны (или мгновенное применение при отключённых
+        # анимациях) фиксирует точный итоговый цвет поверхности.
+        self._display_bg_color = tuple(self.bg_color or self.color)
+        self._bg_cache = None
+        self._bg_cache_key = None
         self.history = [color] + [c for c in self.history if c != color][:9]
         self.refresh(force_qss=True)
 
@@ -578,6 +635,8 @@ class Main(QWidget):
             return
         if self.active_swatch is None:
             self.set_base_color(color)
+            if not self.wave:
+                self.animate_bg_surface(self.bg_color or self.color)
             self.refresh(editor=editor, force_qss=False)
             return
 
@@ -783,21 +842,45 @@ class Main(QWidget):
 
     # ---------- палитры ----------
     def create_palette(self, color):
-        """Делает цвет основным и строит из него все палитры."""
+        """Делает цвет основным и сразу обновляет все отображаемые палитры."""
         color = tuple(color)
-        # цвет из показанной гармонии не переставляет цвета внутри неё
+        # Цвет из показанной гармонии не переставляет цвета внутри неё.
         keep = self.tabs.currentIndex() == 0 and any(
             not s.isHidden() and tuple(s.color) == color for s in self.chord)
+        custom_active = self.tabs.currentIndex() == 0 and self.harmony.currentIndex() == 7
         anchor = self.harmony_anchor or self.seed
         harmony = dict(self.harmony_overrides)
+
+        # Кастомная гармония хранит угловые отношения между цветами.
+        # При применении нового основного цвета переносим всю группу на
+        # новую тональность, вместо того чтобы оставлять старые swatch-цвета
+        # до следующего переключения вкладки.
+        if custom_active and self.custom:
+            old_hue = colorsys.rgb_to_hsv(*(n / 255 for n in anchor))[0]
+            new_hue = colorsys.rgb_to_hsv(*(n / 255 for n in color))[0]
+            shift = (new_hue - old_hue) % 1.0
+            shifted = []
+            for item in self.custom:
+                h, sat, val = colorsys.rgb_to_hsv(*(n / 255 for n in item))
+                shifted.append(tuple(from_hsv(((h + shift) % 1.0) * 360, sat, val)))
+            shifted[0] = color
+            self.custom = shifted
+            self.custom_start = list(shifted)
+
         self.set_base_color(color)
         self.history = [color] + [c for c in self.history if c != color][:9]
         self.seed = color
         self.reset_overrides()
         if keep:
-            self.harmony_anchor = anchor
+            self.harmony_anchor = color if custom_active else anchor
             self.harmony_overrides.update(harmony)
+        # reset_overrides() restores custom_start; restore the translated
+        # custom set after it and explicitly repaint the custom wheel/swatches.
+        if custom_active:
+            self.custom = list(self.custom_start)
         self.refresh(force_qss=True)
+        if custom_active:
+            self.show_custom()
 
     def reset_overrides(self):
         self.ui_overrides.clear()
@@ -1263,7 +1346,7 @@ class Main(QWidget):
             self.update_ui_labels()
 
     def _get_bg_pixmap(self):
-        under = tuple(self.bg_color or self.color)
+        under = tuple(self._display_bg_color)
         key = (self.width(), self.height(), under)
         if self._bg_cache is not None and self._bg_cache_key == key:
             return self._bg_cache
@@ -1321,7 +1404,7 @@ class Main(QWidget):
     def paint_flow(self, p):
         """Переливающиеся оттенки: видно, что редактируется фон."""
         t = time.monotonic() if PREFS["animations"] else 0.0
-        base = tuple(self.bg_color or self.color)
+        base = tuple(self._display_bg_color)
         tones = (mix(base, (255, 255, 255), 0.55), mix(base, (0, 0, 0), 0.45))
         hue, sat, val, _ = QColor(*base).getHsv()
         tones += tuple(QColor.fromHsv((max(hue, 0) + d) % 360, max(sat, 90), max(val, 140))
