@@ -28,8 +28,9 @@ class FloatingPanel(CardFrame):
         self.content = QVBoxLayout(self.body)
         self.content.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.body, 1)
-        shadow = QGraphicsDropShadowEffect(blurRadius=26, xOffset=0, yOffset=4)
-        shadow.setColor(QColor(0, 0, 0, 115))
+        # Тень плавающих окон на 20% слабее теней закреплённых панелей.
+        shadow = QGraphicsDropShadowEffect(blurRadius=19.2, xOffset=0, yOffset=2.4)
+        shadow.setColor(QColor(0, 0, 0, 84))
         self.setGraphicsEffect(shadow)
         self.setCursor(Qt.ArrowCursor)
         self.hide()
@@ -56,12 +57,13 @@ class FloatingPanel(CardFrame):
         self.keep_reachable()
 
     def keep_reachable(self, pos=None):
-        """Удерживает меню внутри свободной области между боковыми панелями."""
+        """Ограничивает перемещение границами окна, не запрещая перекрывать боковые панели."""
         pos = pos or self.pos()
-        area = self.free_area()
-        max_x = area.right() - self.width() + 1
-        x = min(max(pos.x(), area.left()), max(area.left(), max_x))
-        y = min(max(pos.y(), area.top()), max(area.bottom() - HEADER + 1, area.top()))
+        margin = 8
+        max_x = self.app.width() - self.width() - margin
+        max_y = self.app.height() - HEADER - margin
+        x = min(max(pos.x(), margin), max(margin, max_x))
+        y = min(max(pos.y(), margin), max(margin, max_y))
         self.move(x, y)
 
     def open_at(self, other):
@@ -127,16 +129,6 @@ class FloatingPanel(CardFrame):
         # Если рядом свободного места физически нет, ставим в начало области,
         # не меняя позиции другого меню и оставляя возможность ручного перемещения.
         self.move(area.topLeft())
-        self.raise_()
-
-    def summon(self):
-        """Возвращает меню в центр свободной зоны и разворачивает."""
-        self.show()
-        self.user_pos = None
-        self.toggle_fold(False)
-        area = self.free_area()
-        target = area.center() - QPoint(self.width() // 2, self.height() // 2)
-        self.keep_reachable(target)
         self.raise_()
 
     def eventFilter(self, obj, e):
