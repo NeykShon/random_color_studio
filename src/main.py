@@ -733,6 +733,7 @@ class Main(QWidget):
         """Записывает цвет туда, что сейчас выбрано."""
         if self.wave:
             return
+        color = tuple(color)
         if self.active_swatch is None:
             self.set_base_color(color)
             if not self.wave:
@@ -740,15 +741,24 @@ class Main(QWidget):
             self.refresh(editor=editor, force_qss=False)
             return
 
-        self.selected = color
         swatch = self.active_swatch
+        self.selected = color
         if swatch.kind == "bg":
             self.bg_color = color
             self.animate_bg_change()
-        elif swatch.kind == "harmony" and self.harmony.currentIndex() == 7:
-            self.custom[swatch.index] = color
-            swatch.set(color)
-            self.sync_tools()
+        elif swatch.kind == "harmony":
+            # Редактирование любого цвета обычной гармонии переводит её в
+            # Custom. Сохраняем всю текущую группу и переносим точку именно
+            # в тон нового цвета, независимо от способа редактирования.
+            if self.harmony.currentIndex() != 7:
+                self.start_custom()
+                self.harmony.group.button(7).setChecked(True)
+            if swatch.index < len(self.custom):
+                self.custom[swatch.index] = color
+                points = [(self.hue_angle(c), tuple(c)) for c in self.custom]
+                self.wheel.points = points
+                self.wheel.update()
+                self.sync_tools()
         swatch.set(color)
         if swatch.kind == "ui":
             self.ui_overrides[swatch.index] = color
@@ -758,14 +768,6 @@ class Main(QWidget):
             self.ui.colors = list(self.ui_colors)
             self.ui.update()
             self.update_ui_labels()
-        elif swatch.kind == "harmony" and self.harmony.currentIndex() != 7:
-            self.harmony_overrides[
-                (self.harmony.currentIndex(), swatch.index)
-            ] = color
-            if swatch.index < len(self.wheel.points):
-                angle, _ = self.wheel.points[swatch.index]
-                self.wheel.points[swatch.index] = (angle, color)
-                self.wheel.update()
         elif swatch.kind == "shade":
             self.shade_overrides[swatch.index] = color
         elif swatch.kind == "history" and swatch.index < len(self.history):
@@ -967,7 +969,16 @@ class Main(QWidget):
             self.custom = shifted
             self.custom_start = list(shifted)
 
+        # Применение цвета правой кнопкой меняет основной цвет и палитры,
+        # но не должно неявно менять текущий фон даже при снятой фиксации.
+        previous_background = tuple(
+            self.bg_color or getattr(self, "_display_bg_color", None) or self.color
+        )
         self.set_base_color(color)
+        self.bg_color = previous_background
+        self._display_bg_color = previous_background
+        self._bg_cache = None
+        self._bg_cache_key = None
         self.history = [color] + [c for c in self.history if c != color][:9]
         self.seed = color
         self.reset_overrides()
@@ -1033,12 +1044,18 @@ class Main(QWidget):
 
     def drag_wheel(self, index, angle):
         _, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.custom[index]))
-        color = from_hsv(interp(angle, RYB, RGB_HUE), max(s, 0.15), max(v, 0.15))
-        self.custom[index] = self.selected = tuple(color)
+        color = tuple(from_hsv(interp(angle, RYB, RGB_HUE), max(s, 0.15), max(v, 0.15)))
+        self.custom[index] = self.selected = color
+        # Обновляем угол по фактическому получившемуся цвету, чтобы маркер
+        # оставался на своём месте после округления RGB.
+        self.wheel.points[index] = (self.hue_angle(color), color)
+        self.wheel.update()
         self.sync_tools()
         self.sync_editor()
         self.hex.setText(to_hex(self.selected))
         self.show_selected()
+        if self.picker:
+            self.picker.sync(force=True)
 
     def add_hue(self):
         if len(self.custom) < 8:

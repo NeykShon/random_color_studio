@@ -86,10 +86,10 @@ class ColorPicker(FloatingPanel):
         box.addLayout(grid)
         self.full_h = self.sizeHint().height()
 
-    def sync(self):
+    def sync(self, force=False):
         """Подстраивает квадрат и тон под выбранный в программе цвет."""
         color = tuple(self.app.selected)
-        if self.isHidden() or self.collapsed or color == self.current:
+        if self.isHidden() or self.collapsed or (color == self.current and not force):
             return
         self.current = color
         h, s, v, _ = QColor(*color).getHsvF()
