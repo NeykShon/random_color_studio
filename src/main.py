@@ -51,7 +51,7 @@ from scripts.color_math import (
 from scripts.logger import log
 from scripts.settings import CONFIG, LANG, PREFS, save_prefs
 from scripts.widgets.canvases import ColorSticker, Mosaic, UIPreview, Wheel, WinterOverlay
-from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swatch, button, card, header, help_button
+from scripts.widgets.controls import CardFrame, CheckBox, HexLineEdit, Segmented, Slider, Swatch, button, card, header, help_button
 from scripts.widgets.picker import ColorPicker
 from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
 from scripts.widgets.toolbox import Toolbox
@@ -203,13 +203,26 @@ class Main(QWidget):
     def build_left(self, box):
         box.setContentsMargins(12, 12, 12, 12)
         box.setSpacing(8)
-        self.hex = QLineEdit(objectName="hex", maxLength=7)
+        self.hex = HexLineEdit()
+        self.hex.setObjectName("hex")
         self.hex.setFocusPolicy(Qt.ClickFocus)
         self.hex.returnPressed.connect(self.enter_hex)
+        self.hex.textChanged.connect(self.update_hex_counter)
+        self.hex.pasteRequested.connect(self.paste_hex)
         row = QHBoxLayout()
         row.addWidget(self.hex, 1)
+        self.hex_counter = QLabel(LANG["hex_remaining"].format(n=6), objectName="muted")
+        self.hex_counter.setMinimumWidth(76)
+        row.addWidget(self.hex_counter)
+        row.addWidget(button(LANG["btn_paste"], self.paste_hex))
         row.addWidget(help_button("help_left"))
         box.addLayout(row)
+        self.hex_error_timer = QTimer(self, singleShot=True, interval=1600)
+        self.hex_error_timer.timeout.connect(self.clear_invalid_hex)
+        self.hex_blink_timer = QTimer(self, interval=170)
+        self.hex_blink_timer.timeout.connect(self._blink_hex_error)
+        self._hex_blinks = 0
+        self._hex_invalid_text = None
         self.rgb = QLabel(objectName="muted")
         box.addWidget(self.rgb)
 
@@ -414,11 +427,10 @@ class Main(QWidget):
             self.flow_anim.stop()
             self.flow_opacity = 0.0
         elif flowing:
-            # Если только что меняли цвет, выдерживаем оставшуюся паузу.
+            # После изменения цвета выдерживаем паузу, но скрываем перелив
+            # тем же плавным переходом, что и при снятии выделения.
             if self.bg_restore_timer.isActive():
-                self.flow.stop()
-                self.flow_anim.stop()
-                self.flow_opacity = 0.0
+                self._fade_bg_flow(0.0, 260)
             else:
                 self._fade_bg_flow(1.0, 850)
         else:
@@ -438,8 +450,14 @@ class Main(QWidget):
 
     def _fade_bg_flow(self, target, duration):
         self.flow_anim.stop()
-        if target > 0:
+        if target > 0 or self.flow_opacity > 0.001:
             self.flow.start()
+        if not PREFS["animations"]:
+            self.flow_opacity = float(target)
+            if target <= 0:
+                self.flow.stop()
+            self.update()
+            return
         self.flow_anim.setDuration(duration)
         self.flow_anim.setStartValue(self.flow_opacity)
         self.flow_anim.setEndValue(float(target))
@@ -447,10 +465,8 @@ class Main(QWidget):
 
     def _set_flow_opacity(self, value):
         self.flow_opacity = float(value)
-        if self.flow_opacity <= 0.001 and not (
-            self.active_swatch and self.active_swatch.kind == "bg"
-            and self.bg_restore_timer.isActive()
-        ):
+        if self.flow_opacity <= 0.001:
+            self.flow_opacity = 0.0
             self.flow.stop()
         self.update()
 
@@ -486,10 +502,7 @@ class Main(QWidget):
         if not PREFS["animations"]:
             return
         self.bg_restore_timer.start(2000)
-        self.flow_anim.stop()
-        self.flow.stop()
-        self.flow_opacity = 0.0
-        self.update()
+        self._fade_bg_flow(0.0, 260)
 
     def _restore_bg_flow(self):
         if (PREFS["animations"] and self.active_swatch
@@ -581,19 +594,92 @@ class Main(QWidget):
         self.history = [color] + [c for c in self.history if c != color][:9]
         self.refresh(force_qss=True)
 
-    def enter_hex(self):
-        text = self.hex.text().strip().lstrip("#")
-        if len(text) == 3:
+    def update_hex_counter(self, text=None):
+        remaining = max(0, 6 - len(self.hex.text()))
+        self.hex_counter.setText(LANG["hex_remaining"].format(n=remaining))
+        if self._hex_invalid_text is not None and self.hex.text() != self._hex_invalid_text:
+            self.hex_error_timer.stop()
+            self.hex_blink_timer.stop()
+            self._hex_invalid_text = None
+            self.hex.setProperty("hexInvalid", False)
+            self.hex.style().unpolish(self.hex)
+            self.hex.style().polish(self.hex)
+
+    @staticmethod
+    def normalize_hex_text(text):
+        text = text.strip().replace("#", "").replace(" ", "")
+        if not text or len(text) > 6 or any(ch not in "0123456789abcdefABCDEF" for ch in text):
+            return None
+        if len(text) == 1:
+            text = text * 6
+        elif len(text) == 2:
+            text = text * 3
+        elif len(text) == 3:
             text = "".join(ch * 2 for ch in text)
-        color = QColor("#" + text)
-        if len(text) == 6 and color.isValid() and not self.wave:
-            self.hex.clearFocus()
-            if self.active_swatch is None:
-                self.start_wave(rgb_of(color))
-            else:
-                self.set_active_color(rgb_of(color))
         else:
+            text = text.ljust(6, "0")
+        return text.upper()
+
+    def paste_hex(self):
+        raw = QApplication.clipboard().text()
+        # Решётка в буфере не является частью значения: её рисует само поле.
+        cleaned = raw.strip().replace("#", "").replace(" ", "")
+        if not cleaned or len(cleaned) > 6 or any(ch not in "0123456789abcdefABCDEF" for ch in cleaned):
+            self.hex.setText(cleaned[:6])
+            self.show_invalid_hex()
+            return
+        self.hex.setText(cleaned.upper())
+        self.hex.setFocus()
+        self.hex.setCursorPosition(len(cleaned))
+        self.enter_hex()
+
+    def show_invalid_hex(self):
+        self.hex_error_timer.stop()
+        self.hex_blink_timer.stop()
+        self._hex_invalid_text = self.hex.text()
+        self._hex_blinks = 0
+        self.hex.setProperty("hexInvalid", True)
+        self.hex.style().unpolish(self.hex)
+        self.hex.style().polish(self.hex)
+        self.hex_blink_timer.start()
+        self.hex_error_timer.start()
+
+    def _blink_hex_error(self):
+        self._hex_blinks += 1
+        self.hex.setProperty("hexInvalid", self._hex_blinks % 2 == 0)
+        self.hex.style().unpolish(self.hex)
+        self.hex.style().polish(self.hex)
+        if self._hex_blinks >= 4:
+            self.hex_blink_timer.stop()
+
+    def clear_invalid_hex(self):
+        if self._hex_invalid_text is not None and self.hex.text() == self._hex_invalid_text:
+            self.hex.clear()
+        self._hex_invalid_text = None
+        self.hex_blink_timer.stop()
+        self.hex.setProperty("hexInvalid", False)
+        self.hex.style().unpolish(self.hex)
+        self.hex.style().polish(self.hex)
+
+    def enter_hex(self):
+        text = self.normalize_hex_text(self.hex.text())
+        if text is None or self.wave:
             self.toast(LANG["toast_invalid_hex"])
+            if text is None:
+                self.show_invalid_hex()
+            return
+        color = QColor("#" + text)
+        if not color.isValid():
+            self.show_invalid_hex()
+            return
+        self.hex_error_timer.stop()
+        self.hex_blink_timer.stop()
+        self._hex_invalid_text = None
+        self.hex.setProperty("hexInvalid", False)
+        self.hex.clearFocus()
+        # Применяем RGB напрямую к выбранному объекту: не прогоняем HEX через
+        # округление каналов редактора RGB/HSV/LCH.
+        self.put_color(rgb_of(color))
 
     def set_active_color(self, color):
         for (name, bar, spin), value in zip(
@@ -1170,6 +1256,7 @@ class Main(QWidget):
                     font-weight:bold;
                 }}
                 #hex {{ font-size:28px; font-weight:bold }}
+                #hex[hexInvalid="true"] {{ border:2px solid #D83A4E; }}
                 QLineEdit, QDoubleSpinBox, QPushButton {{
                     background:{track}; border:0; border-radius:5px; padding:7px }}
                 QPushButton:hover {{ border:1px solid {muted} }}
@@ -1388,7 +1475,7 @@ class Main(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.drawPixmap(0, 0, self._get_bg_pixmap())
-        if self.active_swatch is not None and self.active_swatch.kind == "bg":
+        if self.flow_opacity > 0.001:
             self.paint_flow(p)
 
         if self.wave:
