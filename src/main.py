@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QPalette,
     QPixmap,
     QRadialGradient,
+    QRegion,
 )
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -24,7 +25,6 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QDoubleSpinBox,
-    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -60,6 +60,7 @@ from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
 from scripts.widgets.toolbox import Toolbox
 from scripts.tools import NAMES, export, fix_contrast, load
 from scripts.widgets.studio import PreviewDialog
+from scripts.widgets.shadow import Shadow
 from scripts.settings import DATA_DIR
 
 
@@ -92,6 +93,7 @@ class Main(QWidget):
         self.wave = None
         self._bg_cache = None
         self._bg_cache_key = None
+        self._flow_image = self._flow_base = self._flow_base_key = None
         self._last_qss_theme = None
 
         self.anim = QVariantAnimation(
@@ -131,11 +133,6 @@ class Main(QWidget):
         middle.addStretch()
 
         self.picked_card = CardFrame(self)
-        picked_shadow = QGraphicsDropShadowEffect(self.picked_card)
-        picked_shadow.setBlurRadius(24)
-        picked_shadow.setOffset(0, 4)
-        picked_shadow.setColor(QColor(0, 0, 0, 115))
-        self.picked_card.setGraphicsEffect(picked_shadow)
         row = QHBoxLayout(self.picked_card)
         self.chosen = QLabel()
         self.chosen.setFixedSize(36, 36)
@@ -168,6 +165,8 @@ class Main(QWidget):
 
         self.picker = ColorPicker(self, LANG["picker_title"])
         self.toolbox = Toolbox(self)
+        for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox):
+            Shadow(panel)
 
         # Контекстные действия на кнопках меню обрабатываются через ПКМ;
         # обычный ЛКМ остаётся стандартным одиночным нажатием QPushButton.
@@ -175,8 +174,9 @@ class Main(QWidget):
         self.bg_swatch = Swatch(self, 1)  # невидимый образец: фон под стикером
         self.bg_swatch.hide()
         self.bg_swatch.kind, self.bg_swatch.index = "bg", 0
-        self.flow = QTimer(self, interval=40)
-        self.flow.timeout.connect(self.update)
+        self.flow = QTimer(self, interval=16)
+        self.flow.setTimerType(Qt.PreciseTimer)
+        self.flow.timeout.connect(self.update_background)
         self.flow_opacity = 0.0
         self.flow_anim = QVariantAnimation(self, duration=850, easingCurve=QEasingCurve.OutCubic)
         self.flow_anim.valueChanged.connect(self._set_flow_opacity)
@@ -485,7 +485,7 @@ class Main(QWidget):
             self.flow_opacity = 0.0
             if self.flow_anim.endValue() <= 0:  # гасим таймер только в конце затухания
                 self.flow.stop()
-        self.update()
+        self.update_background()
 
     def _set_bg_surface_color(self, color):
         self._display_bg_color = (color.red(), color.green(), color.blue())
@@ -1488,9 +1488,10 @@ class Main(QWidget):
         if self._bg_cache is not None and self._bg_cache_key == key:
             return self._bg_cache
 
-        pix = QPixmap(self.size())
+        pix = QPixmap(max(1, self.width() // 4), max(1, self.height() // 4))
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
+        p.scale(pix.width() / self.width(), pix.height() / self.height())
         base = QColor(*under)
         gradient = QLinearGradient(0, 0, self.width(), self.height())
         gradient.setColorAt(0.0, QColor(*mix(under, (255, 255, 255), 0.42)))
@@ -1498,7 +1499,7 @@ class Main(QWidget):
         gradient.setColorAt(0.55, base)
         gradient.setColorAt(0.80, QColor(*mix(under, (0, 0, 0), 0.30)))
         gradient.setColorAt(1.0, QColor(*mix(under, (0, 0, 0), 0.46)))
-        p.fillRect(pix.rect(), gradient)
+        p.fillRect(self.rect(), gradient)
 
         for x, y, radius, target, strength in (
             (0.16, 0.18, 0.72, (255, 255, 255), 0.36),
@@ -1515,18 +1516,20 @@ class Main(QWidget):
             edge.setAlpha(0)
             glow.setColorAt(0, tint)
             glow.setColorAt(1, edge)
-            p.fillRect(pix.rect(), glow)
+            p.fillRect(self.rect(), glow)
 
         p.end()
+        pix = pix.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         self._bg_cache = pix
         self._bg_cache_key = key
         return pix
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.drawPixmap(0, 0, self._get_bg_pixmap())
         if self.flow_opacity > 0.001:
             self.paint_flow(p)
+        else:
+            p.drawPixmap(0, 0, self._get_bg_pixmap())
 
         if self.wave:
             p.setRenderHint(QPainter.Antialiasing)
@@ -1538,7 +1541,17 @@ class Main(QWidget):
             p.setBrush(wave_color)
             p.drawEllipse(QPointF(origin), radius, radius)
 
-    def paint_flow(self, p):
+    def paint_flow(self, target):
+        size = (max(1, self.width() // 4), max(1, self.height() // 4))
+        if self._flow_image is None or (self._flow_image.width(), self._flow_image.height()) != size:
+            self._flow_image = QImage(*size, QImage.Format_RGB32)
+        source = self._get_bg_pixmap()
+        if self._flow_base_key != (source.cacheKey(), size):
+            self._flow_base_key = (source.cacheKey(), size)
+            self._flow_base = source.scaled(*size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        p = QPainter(self._flow_image)
+        p.drawPixmap(0, 0, self._flow_base)
+        p.scale(size[0] / self.width(), size[1] / self.height())
         """Переливающиеся оттенки: видно, что редактируется фон."""
         t = time.monotonic() if PREFS["animations"] else 0.0
         base = tuple(self._display_bg_color)
@@ -1561,6 +1574,17 @@ class Main(QWidget):
             glow.setColorAt(1, color)
             p.setBrush(glow)
             p.drawEllipse(center, radius, radius)
+        p.end()
+        # без сглаживания: вдесятеро дешевле, а на мягких градиентах блоки не видны
+        target.drawImage(self.rect(), self._flow_image)
+
+    def update_background(self):
+        """Перерисовывает только видимый фон: непрозрачные панели не трогаются."""
+        region = QRegion(self.rect())
+        for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox):
+            if panel is not None and not panel.isHidden():
+                region -= QRegion(panel.geometry().adjusted(6, 6, -6, -6))
+        self.update(region)
 
     def mousePressEvent(self, e):
         focus = QApplication.focusWidget()

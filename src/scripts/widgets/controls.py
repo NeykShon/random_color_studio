@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -116,11 +115,6 @@ class CardFrame(QFrame):
 def card(parent, width):
     frame = CardFrame(parent)
     frame.setFixedWidth(width)
-    shadow = QGraphicsDropShadowEffect(frame)
-    shadow.setBlurRadius(24)
-    shadow.setOffset(0, 3)
-    shadow.setColor(QColor(0, 0, 0, 105))
-    frame.setGraphicsEffect(shadow)
     return frame
 
 

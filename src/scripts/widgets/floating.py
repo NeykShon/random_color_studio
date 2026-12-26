@@ -1,7 +1,6 @@
 """Плавающее меню: перетаскивание за шапку, сворачивание, место вне правой панели."""
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QGraphicsDropShadowEffect, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from scripts.widgets.controls import CardFrame, header, small_button
 
@@ -28,12 +27,6 @@ class FloatingPanel(CardFrame):
         self.content = QVBoxLayout(self.body)
         self.content.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.body, 1)
-        # Та же тень, что у закреплённых панелей. Родитель обязателен, иначе эффект пропадает.
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(24)
-        shadow.setOffset(0, 3)
-        shadow.setColor(QColor(0, 0, 0, 105))
-        self.setGraphicsEffect(shadow)
         self.setCursor(Qt.ArrowCursor)
         self.hide()
 

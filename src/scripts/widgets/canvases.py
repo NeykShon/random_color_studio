@@ -1,15 +1,27 @@
 import math
 import random
+import time
 
-from PySide6.QtCore import Signal, QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QRect,
+    QRectF,
+    QTimer,
+    QVariantAnimation,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
     QRadialGradient,
+    QRegion,
 )
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -186,9 +198,11 @@ class WinterOverlay(QWidget):
         self._phase = 0.0
         self._wave_t = 0.0
         self._init_flakes(65)
+        self._sprites, self._last = {}, time.monotonic()
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self._tick)
-        self.timer.start(33)
+        self.timer.start(16)
 
     def _init_flakes(self, count):
         w = max(self.width(), 1280)
@@ -208,18 +222,27 @@ class WinterOverlay(QWidget):
         self.setGeometry(self.parentWidget().rect())
         super().resizeEvent(e)
 
+    def _flake_rect(self, flake):
+        half = int(flake[2]) + 8
+        return QRect(int(flake[0]) - half, int(flake[1]) - half, half * 2, half * 2)
+
     def _tick(self):
         if not self.isVisible():
             return
+        now = time.monotonic()
+        k = min(3.0, (now - self._last) / 0.033)  # скорость не зависит от частоты кадров
+        self._last = now
         w = max(self.width(), 1)
         h = max(self.height(), 1)
-        self._phase += 0.04
+        self._phase += 0.04 * k
         if self._wave_t > 0:
-            self._wave_t = max(0.0, self._wave_t - 0.025)
+            self._wave_t = max(0.0, self._wave_t - 0.025 * k)
 
+        dirty = QRegion(QRect(int(w / 2) - 275, h - 130, 120, 130))  # снеговик
         for flake in self.flakes:
-            flake[1] += flake[3]
-            flake[0] += math.sin(self._phase + flake[4]) * 0.65
+            before = self._flake_rect(flake)
+            flake[1] += flake[3] * k
+            flake[0] += math.sin(self._phase + flake[4]) * 0.65 * k
             if flake[1] > h + 10:
                 flake[1] = -10.0
                 flake[0] = random.uniform(0, w)
@@ -227,7 +250,30 @@ class WinterOverlay(QWidget):
                 flake[0] = w + 10
             elif flake[0] > w + 10:
                 flake[0] = -10
-        self.update()
+            dirty += before
+            dirty += self._flake_rect(flake)
+        self.update(dirty)
+
+    def _sprite(self, r, detailed, turn):
+        """Снежинка рисуется один раз, дальше копируется готовой картинкой."""
+        key = (r, detailed, turn)
+        if key not in self._sprites:
+            half = int(r) + 6
+            ratio = self.devicePixelRatioF()
+            pix = QPixmap(int(half * 2 * ratio), int(half * 2 * ratio))
+            pix.setDevicePixelRatio(ratio)
+            pix.fill(Qt.transparent)
+            p = QPainter(pix)
+            p.setRenderHint(QPainter.Antialiasing)
+            if detailed:
+                self._draw_snowflake(p, half, half, r + 1.5, math.radians(turn * 5))
+            else:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 185))
+                p.drawEllipse(QPointF(half, half), r * 0.65, r * 0.65)
+            p.end()
+            self._sprites[key] = (pix, half)
+        return self._sprites[key]
 
     def wave_hello(self):
         self._wave_t = 1.0
@@ -338,12 +384,10 @@ class WinterOverlay(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
 
         for x, y, r, _, phase, detailed in self.flakes:
-            if detailed:
-                self._draw_snowflake(p, x, y, r + 1.5, self._phase * 0.4 + phase)
-            else:
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(255, 255, 255, 185))
-                p.drawEllipse(QPointF(x, y), r * 0.65, r * 0.65)
+            # у снежинки 60-градусная симметрия: 12 поворотов по 5 градусов хватает
+            turn = int(math.degrees(self._phase * 0.4 + phase) / 5) % 12 if detailed else 0
+            pix, half = self._sprite(round(r * 2) / 2, detailed, turn)
+            p.drawPixmap(QPointF(x - half, y - half), pix)
 
         self._draw_snowman(p)
 
