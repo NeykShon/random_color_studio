@@ -27,13 +27,22 @@ class HexLineEdit(QLineEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMaxLength(6)
-        self.setTextMargins(24, 0, 4, 0)
+        # Знак решётки рисуется отдельно, поэтому редактируемая часть всегда
+        # начинается после него и не может удалить/дублировать префикс.
+        self.setTextMargins(27, 0, 4, 0)
+
+    def setText(self, text):
+        # Программные значения часто приходят из to_hex() уже с #.
+        # Храним в QLineEdit только шесть символов самого кода.
+        value = str(text or "").strip().replace("#", "").replace(" ", "")
+        super().setText(value[:6])
 
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
-        painter.drawText(8, 0, 14, self.height(), Qt.AlignVCenter | Qt.AlignLeft, "#")
+        painter.setFont(self.font())
+        painter.drawText(6, 0, 19, self.height(), Qt.AlignVCenter | Qt.AlignLeft, "#")
         painter.end()
 
     def keyPressEvent(self, event):
@@ -99,22 +108,19 @@ class CardFrame(QFrame):
         p.setPen(Qt.NoPen)
         p.setBrush(self._bg)
         p.drawRoundedRect(rect, 5, 5)
-        # Видимая внутренняя тень по периметру: не зависит от того,
-        # обрезает ли родительская разметка внешнюю область QGraphicsEffect.
-        for width, alpha, inset in ((7, 12, 3.5), (5, 20, 2.5), (3, 28, 1.5), (1, 38, 0.8)):
-            path = QPainterPath()
-            path.addRoundedRect(rect.adjusted(inset, inset, -inset, -inset), 4, 4)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(0, 0, 0, alpha), width))
-            p.drawPath(path)
-        p.setPen(QPen(QColor(255, 255, 255, 24), 1))
-        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+        # Здесь рисуется только поверхность панели. Тень находится снаружи
+        # и создаётся QGraphicsDropShadowEffect в card(), не внутри рамки.
         p.end()
 
 
 def card(parent, width):
     frame = CardFrame(parent)
     frame.setFixedWidth(width)
+    shadow = QGraphicsDropShadowEffect(frame)
+    shadow.setBlurRadius(24)
+    shadow.setOffset(0, 3)
+    shadow.setColor(QColor(0, 0, 0, 105))
+    frame.setGraphicsEffect(shadow)
     return frame
 
 
