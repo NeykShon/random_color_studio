@@ -1,6 +1,7 @@
 """Расчёты для инструментов: экспорт, палитра из фото, контраст, зрение."""
 import json
 import math
+import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -87,3 +88,19 @@ def simulate(rgb, matrix):
     out = (min(1, max(0, sum(m * v for m, v in zip(row, lin)))) for row in matrix)
     return tuple(round(255 * (v * 12.92 if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055))
                  for v in out)
+
+
+def load(path):
+    """Читает палитру из JSON, GPL или CSS. Возвращает [(имя, rgb)]."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() == ".json":
+        pairs = [(str(n), str(v)) for n, v in json.loads(text).items()]
+    elif path.suffix.lower() == ".gpl":
+        rows = re.findall(r"^\s*(\d+)\s+(\d+)\s+(\d+)[ \t]*(.*)$", text, re.M)
+        return [(n.strip() or f"color_{i}", tuple(min(255, int(v)) for v in (r, g, b)))
+                for i, (r, g, b, n) in enumerate(rows)]
+    else:
+        pairs = re.findall(r"--(?:color-)?([\w-]+)\s*:\s*(#[0-9a-fA-F]{6})", text)
+    return [(n, tuple(bytes.fromhex(v[1:]))) for n, v in pairs
+            if re.fullmatch("#[0-9a-fA-F]{6}", v)]

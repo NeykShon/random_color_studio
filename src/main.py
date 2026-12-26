@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QFileDialog,
     QAbstractSpinBox,
     QApplication,
     QDoubleSpinBox,
@@ -53,7 +54,8 @@ from scripts.widgets.controls import CardFrame, CheckBox, Segmented, Slider, Swa
 from scripts.widgets.picker import ColorPicker
 from scripts.widgets.dialogs import ImageDialog, ScreenPicker, SettingsDialog
 from scripts.widgets.toolbox import Toolbox
-from scripts.tools import NAMES, fix_contrast
+from scripts.tools import NAMES, export, fix_contrast, load
+from scripts.widgets.studio import PreviewDialog, Showcase
 from scripts.settings import DATA_DIR
 
 
@@ -68,7 +70,7 @@ class Main(QWidget):
         self.winter = self.picker = self.toolbox = None  # resizeEvent может прийти раньше, чем они созданы
         self.setWindowTitle(LANG["app_name"])
         self.resize(1280, 780)
-        self.setMinimumSize(1040, 600)
+        self.setMinimumSize(1120, 600)
         self.setFocusPolicy(Qt.StrongFocus)
         self.color = self.selected = random_color(128)
         self.active_swatch = None
@@ -79,6 +81,10 @@ class Main(QWidget):
         self.ui_colors = None
         self.history = [self.color]
         self.locked, self.favorites = {}, []
+        self.seed = self.color  # из него строятся палитры
+        self.bg_color, self.custom, self.custom_start = None, [], []
+        self.showcase = None
+        self._blur = (None, None)
         self.undo_stack, self.redo_stack, self.last_state = [], [], None
         self.screen_picker = None
         self.wave = None
@@ -108,7 +114,9 @@ class Main(QWidget):
         inner = QWidget(objectName="page")
         self.build_left(QVBoxLayout(inner))
         scroll.setWidget(inner)
-        QVBoxLayout(self.left).addWidget(scroll)
+        column = QVBoxLayout(self.left)
+        column.addWidget(scroll)
+        column.addLayout(self.bottom_row)  # всегда на виду, не прокручивается
         layout.addWidget(self.left)
 
         middle = QVBoxLayout()
@@ -155,6 +163,9 @@ class Main(QWidget):
         self.toolbox = Toolbox(self)
 
         QApplication.instance().installEventFilter(self)
+        self.bg_swatch = Swatch(self, 1)  # невидимый образец: фон под стикером
+        self.bg_swatch.hide()
+        self.bg_swatch.kind, self.bg_swatch.index = "bg", 0
         self.load_state()
         self.refresh(force_qss=True)
         self.setFocus()
@@ -200,6 +211,16 @@ class Main(QWidget):
         row.addWidget(button(LANG["btn_tools"], self.open_tools))
         row.addWidget(button(LANG["btn_screen"], self.pick_screen))
         box.addLayout(row)
+
+        row = QHBoxLayout()
+        row.addWidget(button(LANG["btn_bg"], lambda: self.select(
+            tuple(self.bg_color or self.color), self.bg_swatch)))
+        self.bg_lock = CheckBox(LANG["lock_bg"])
+        self.bg_lock.setFocusPolicy(Qt.NoFocus)
+        self.bg_lock.setFixedWidth(150)  # иначе панель не влезает по ширине
+        row.addWidget(self.bg_lock)
+        box.addLayout(row)
+        box.addWidget(button(LANG["btn_make_palette"], self.create_palette, True))
 
         self.new = button(LANG["btn_new_color"], lambda: None, True)
         self.new.pressed.connect(self.press_new)
@@ -266,11 +287,10 @@ class Main(QWidget):
             button(LANG["btn_add_history"], lambda: self.apply(self.color))
         )
         box.addStretch()
-        row = QHBoxLayout()
+        row = self.bottom_row = QHBoxLayout()
         row.addWidget(button(LANG["btn_panel"], self.toggle_right))
         row.addWidget(button(LANG["btn_settings"], self.open_settings))
         row.addWidget(button(LANG["btn_about"], self.about))
-        box.addLayout(row)
 
     def build_right(self, box):
         box.addLayout(header(LANG["panel_title"], "help_right", self.toggle_right))
@@ -289,11 +309,20 @@ class Main(QWidget):
             LANG["harmonies"], self.change_harmony, 4
         )
         self.wheel = Wheel()
+        self.wheel.grabbed.connect(self.grab_wheel)
+        self.wheel.dragged.connect(self.drag_wheel)
+        self.custom_row = QWidget()
+        row = QHBoxLayout(self.custom_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(button(LANG["add_hue"], self.add_hue))
+        row.addWidget(button(LANG["remove_hue"], self.remove_hue))
+        self.custom_row.hide()
         self.wheel.setMinimumHeight(220)
         v.addWidget(self.harmony)
         v.addWidget(self.wheel, 1)
+        v.addWidget(self.custom_row)
         row = QHBoxLayout()
-        self.chord = [Swatch(self, 52) for _ in range(5)]
+        self.chord = [Swatch(self, 52) for _ in range(8)]
         for i, s in enumerate(self.chord):
             s.kind, s.index = "harmony", i
             row.addWidget(s)
@@ -327,13 +356,16 @@ class Main(QWidget):
             grid.addWidget(s, i // 3 * 2 + 1, i % 3)
             self.roles.append((s, label, name))
         v.addLayout(grid)
+        v.addWidget(button(LANG["zoom"], self.open_showcase))
         v.addWidget(button(LANG["fix_ui"], self.fix_ui_contrast, True))
         v.addWidget(button(LANG["lock"], self.toggle_lock))
 
         self.tabs.currentChanged.connect(lambda _: self.sync_tools())
+        box.addWidget(button(LANG["reset_tab"], self.reset_tab))
 
     def change_harmony(self):
-        self.harmony_anchor = None
+        if self.harmony.currentIndex() == 7:
+            self.start_custom()
         self.sync_tools()
 
     def active_target_text(self):
@@ -341,6 +373,8 @@ class Main(QWidget):
         if swatch is None:
             return LANG["edit_base"]
         number = swatch.index + 1
+        if swatch.kind == "bg":
+            return LANG["edit_bg"]
         if swatch.kind == "ui":
             return LANG["edit_ui"].format(name=LANG["ui_roles"][swatch.index])
         if swatch.kind == "harmony":
@@ -359,6 +393,8 @@ class Main(QWidget):
         self.picker.sync()
         if self.toolbox:
             self.toolbox.sync()
+        if self.showcase and self.showcase.isVisible():
+            self.showcase.sync(self.ui_palette())
 
     def generate(self, origin=None):
         if self.wave:
@@ -411,27 +447,16 @@ class Main(QWidget):
         self.apply(target_col)
 
     def set_base_color(self, color):
+        """Меняет только основной цвет: палитры пересоздаются отдельной кнопкой."""
         self.color = self.selected = color
         self.active_swatch = None
-        self.ui_overrides.clear()
-        self.ui_overrides.update(self.locked)
-        self.harmony_overrides.clear()
-        self.harmony_anchor = None
-        self.shade_overrides.clear()
+        if not self.bg_lock.isChecked():
+            self.bg_color = None
         self.ui_colors = None
 
     def apply(self, color):
-        # цвет из показанной гармонии не меняет саму гармонию и порядок в ней
-        keep = self.tabs.currentIndex() == 0 and any(
-            not s.isHidden() and tuple(s.color) == tuple(color) for s in self.chord)
-        anchor = self.harmony_anchor or self.color
-        overrides = dict(self.harmony_overrides)
         self.set_base_color(color)
-        if keep:
-            self.harmony_anchor = anchor
-            self.harmony_overrides.update(overrides)
         self.history = [color] + [c for c in self.history if c != color][:9]
-        log.info(f"Применён основной цвет: {to_hex(color)}")
         self.refresh(force_qss=True)
 
     def enter_hex(self):
@@ -493,6 +518,12 @@ class Main(QWidget):
 
         self.selected = color
         swatch = self.active_swatch
+        if swatch.kind == "bg":
+            self.bg_color = color
+        elif swatch.kind == "harmony" and self.harmony.currentIndex() == 7:
+            self.custom[swatch.index] = color
+            swatch.set(color)
+            self.sync_tools()
         swatch.set(color)
         if swatch.kind == "ui":
             self.ui_overrides[swatch.index] = color
@@ -502,7 +533,7 @@ class Main(QWidget):
             self.ui.colors = list(self.ui_colors)
             self.ui.update()
             self.update_ui_labels()
-        elif swatch.kind == "harmony":
+        elif swatch.kind == "harmony" and self.harmony.currentIndex() != 7:
             self.harmony_overrides[
                 (self.harmony.currentIndex(), swatch.index)
             ] = color
@@ -530,10 +561,10 @@ class Main(QWidget):
 
     # ---------- инструменты ----------
     def ui_palette(self):
-        panel, ink, muted, track = self.theme()
-        hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.color))
+        panel, ink, muted, track = self.theme(self.seed)
+        hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.seed))
         accent = from_hsv(hue * 360 + 180, max(s, 0.5), max(v, 0.6))
-        defaults = (self.color, panel, ink, muted, track, accent)
+        defaults = (self.seed, panel, ink, muted, track, accent)
         return [tuple(self.ui_overrides.get(i, c)) for i, c in enumerate(defaults)]
 
     def palette_list(self):
@@ -616,7 +647,8 @@ class Main(QWidget):
     # ---------- сохранение и отмена ----------
     def state(self):
         return (self.color, tuple(self.history), dict(self.ui_overrides),
-                dict(self.harmony_overrides), dict(self.shade_overrides), self.harmony_anchor)
+                dict(self.harmony_overrides), dict(self.shade_overrides),
+                self.seed, self.bg_color, tuple(self.custom))
 
     def record(self):
         if self.wave:
@@ -634,19 +666,24 @@ class Main(QWidget):
         if not source:
             return
         target.append(self.last_state)
-        color, history, ui, harmony, shades, anchor = self.last_state = source.pop()
+        color, history, ui, harmony, shades, seed, bg, custom = self.last_state = source.pop()
         self.set_base_color(color)
         self.history = list(history)
         for current, saved in ((self.ui_overrides, ui), (self.harmony_overrides, harmony),
                                (self.shade_overrides, shades)):
             current.clear()
             current.update(saved)
-        self.harmony_anchor = anchor
+        self.seed, self.bg_color, self.custom = seed, bg, list(custom)
         self.refresh(force_qss=True)
 
     def save_state(self):
         data = {"color": self.color, "history": self.history, "ui": self.ui_overrides,
-                "locked": self.locked, "favorites": self.favorites}
+                "locked": self.locked, "favorites": self.favorites,
+                "seed": self.seed, "bg": self.bg_color, "bg_lock": self.bg_lock.isChecked(),
+                "custom": self.custom, "spread": self.spread.value(),
+                "random": self.randomize.isChecked(),
+                "shades": self.shade_overrides,
+                "harmony": [[k[0], k[1], v] for k, v in self.harmony_overrides.items()]}
         try:
             (DATA_DIR / "state.json").write_text(json.dumps(data), encoding="utf-8")
         except OSError as exc:
@@ -666,11 +703,186 @@ class Main(QWidget):
         self.set_base_color(color)
         self.history = history
         self.ui_overrides.update(ui)
+        self.seed = tuple(data.get("seed") or color)
+        self.bg_lock.setChecked(bool(data.get("bg_lock")))
+        self.bg_color = tuple(data["bg"]) if data.get("bg") else None
+        self.custom = [tuple(c) for c in data.get("custom", [])][:8]
+        self.custom_start = list(self.custom)
+        self.spread.setValue(int(data.get("spread", 128)))
+        self.randomize.setChecked(bool(data.get("random")))
+        self.shade_overrides.update({int(k): tuple(v) for k, v in data.get("shades", {}).items()})
+        self.harmony_overrides.update({(k, i): tuple(v) for k, i, v in data.get("harmony", [])})
 
     def closeEvent(self, e):
         self.record()
         self.save_state()
         super().closeEvent(e)
+
+    # ---------- палитры ----------
+    def create_palette(self):
+        color = tuple(self.selected)
+        self.set_base_color(color)
+        self.seed = color
+        self.reset_overrides()
+        self.refresh(force_qss=True)
+
+    def reset_overrides(self):
+        self.ui_overrides.clear()
+        self.ui_overrides.update(self.locked)
+        self.harmony_overrides.clear()
+        self.shade_overrides.clear()
+        self.harmony_anchor = self.ui_colors = None
+        self.custom = list(self.custom_start)
+
+    def reset_tab(self):
+        tab = self.tabs.currentIndex()
+        if tab == 0:
+            self.harmony_overrides.clear()
+            self.custom = list(self.custom_start)
+        elif tab == 1:
+            self.shade_overrides.clear()
+        else:
+            self.ui_overrides.clear()
+            self.ui_overrides.update(self.locked)
+            self.ui_colors = None
+        self.active_swatch = None
+        self.selected = self.color
+        self.refresh(force_qss=True)
+
+    def start_custom(self):
+        """Переносит показанную гармонию в кастомную."""
+        self.custom = [tuple(s.color) for s in self.chord if not s.isHidden()]
+        self.custom_start = list(self.custom)
+
+    def hue_angle(self, color):
+        return interp(colorsys.rgb_to_hsv(*(n / 255 for n in color))[0] * 360, RGB_HUE, RYB)
+
+    def show_custom(self):
+        if not self.custom:
+            self.custom = [tuple(self.seed)]
+        self.wheel.points = [(self.hue_angle(c), c) for c in self.custom]
+        self.wheel.update()
+        for i, swatch in enumerate(self.chord):
+            swatch.setVisible(i < len(self.custom))
+            if i < len(self.custom):
+                swatch.kind, swatch.index = "harmony", i
+                swatch.set(self.custom[i])
+
+    def grab_wheel(self, index):
+        if self.harmony.currentIndex() != 7:
+            self.start_custom()
+            self.harmony.group.button(7).setChecked(True)
+            self.sync_tools()
+        self.select(self.custom[index], self.chord[index])
+
+    def drag_wheel(self, index, angle):
+        _, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.custom[index]))
+        color = from_hsv(interp(angle, RYB, RGB_HUE), max(s, 0.15), max(v, 0.15))
+        self.custom[index] = self.selected = tuple(color)
+        self.sync_tools()
+        self.sync_editor()
+        self.hex.setText(to_hex(self.selected))
+        self.show_selected()
+
+    def add_hue(self):
+        if len(self.custom) < 8:
+            _, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in self.custom[-1]))
+            angle = (self.hue_angle(self.custom[-1]) + 45) % 360
+            self.custom.append(tuple(from_hsv(interp(angle, RYB, RGB_HUE), s, v)))
+            self.sync_tools()
+
+    def remove_hue(self):
+        if len(self.custom) > 1:
+            swatch = self.active_swatch
+            chosen = swatch is not None and swatch.kind == "harmony"
+            self.custom.pop(swatch.index if chosen and swatch.index < len(self.custom) else -1)
+            self.active_swatch, self.selected = None, self.color
+            self.refresh()
+
+    def palette_of(self, kind):
+        if kind == "ui":
+            return self.palette_list()
+        if kind == "history":
+            return [(f"history_{i}", c) for i, c in enumerate(self.history)]
+        self.sync_tools(0 if kind == "harmony" else 1)
+        swatches = ([s for s in self.chord if not s.isHidden()] if kind == "harmony"
+                    else [item[0] for item in self.shades])
+        return [(f"{kind}_{i}", tuple(s.color)) for i, s in enumerate(swatches)]
+
+    def export_flow(self, palette, parent=None):
+        parent = parent or self
+        if not PreviewDialog(parent, palette, LANG["export"]).exec():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            parent, LANG["export"], "palette.json",
+            "JSON (*.json);;CSS (*.css);;GIMP (*.gpl);;PNG (*.png)")
+        if path:
+            try:
+                export(path, palette)
+                self.toast(LANG["exported"])
+            except OSError:
+                self.toast(LANG["export_error"])
+
+    def import_flow(self):
+        path, _ = QFileDialog.getOpenFileName(self, LANG["import"], "",
+                                              "Palette (*.json *.gpl *.css)")
+        if not path:
+            return
+        try:
+            palette = load(path)[:60]
+        except (OSError, ValueError, AttributeError):
+            palette = []
+        if not palette:
+            self.toast(LANG["import_error"])
+        elif PreviewDialog(self, palette, LANG["import"]).exec():
+            self.apply_palette(palette)
+
+    def apply_palette(self, palette):
+        custom, other = [], []
+        for name, color in palette:
+            kind, _, number = name.rpartition("_")
+            if name == "main":
+                self.set_base_color(color)
+                self.seed = color
+            elif name in NAMES:
+                self.ui_overrides[NAMES.index(name) - 1] = color
+            elif kind == "harmony":
+                custom.append(color)
+            elif kind == "shade" and number.isdigit() and int(number) < len(self.shades):
+                self.shade_overrides[int(number)] = color
+            else:
+                other.append(color)
+        if custom:
+            self.custom, self.custom_start = custom[:8], custom[:8]
+            self.harmony.group.button(7).setChecked(True)
+        self.history = (other + [c for c in self.history if c not in other])[:10]
+        self.ui_colors, self.active_swatch, self.selected = None, None, self.color
+        self.refresh(force_qss=True)
+
+    def open_showcase(self):
+        if self.showcase is None:
+            self.showcase = Showcase(self)
+        self.showcase.show()
+        self.showcase.raise_()
+        self.showcase.sync(self.ui_palette())
+
+    def backdrop(self):
+        """Размытая копия фона и зерно для акриловых панелей."""
+        source = self._get_bg_pixmap()
+        key, data = self._blur
+        if key != source.cacheKey():
+            small = source.scaled(max(1, self.width() // 28), max(1, self.height() // 28),
+                                  Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            soft = small.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            noise = QImage(64, 64, QImage.Format_ARGB32)
+            rnd = random.Random(1)
+            for x in range(64):
+                for y in range(64):
+                    v = 255 if rnd.random() > 0.5 else 0
+                    noise.setPixelColor(x, y, QColor(v, v, v, rnd.randrange(12)))
+            data = (soft, QPixmap.fromImage(noise))
+            self._blur = (source.cacheKey(), data)
+        return data
 
     def open_settings(self):
         dialog = SettingsDialog(self)
@@ -747,11 +959,12 @@ class Main(QWidget):
         self.mosaic = Mosaic(self)
         self.mosaic.show()
 
-    def theme(self):
+    def theme(self, base=None):
+        base = base or self.color
         white, black = (255, 255, 255), (0, 0, 0)
-        light = luminance(self.color) > 0.18
-        panel = mix(self.color, white if light else black, 0.84 if light else 0.62)
-        ink = mix(self.color, black if light else white, 0.84 if light else 0.93)
+        light = luminance(base) > 0.18
+        panel = mix(base, white if light else black, 0.84 if light else 0.62)
+        ink = mix(base, black if light else white, 0.84 if light else 0.93)
         return panel, ink, mix(panel, ink, 0.68), mix(panel, ink, 0.18)
 
     def _apply_fast_theme(self, panel_rgb, ink_rgb, muted_rgb, track_rgb, force_qss=False):
@@ -924,12 +1137,17 @@ class Main(QWidget):
             mark = "🔒 " if swatch.index in self.locked else ""
             label.setText(f"{mark}{name}  {contrast(color, panel):.1f}:1")
 
-    def sync_tools(self):
+    def sync_tools(self, tab=None):
         """Обновляет открытую вкладку, сохраняя пользовательские цвета элементов."""
-        tab = self.tabs.currentIndex()
-        source = self.harmony_anchor if tab == 0 and self.harmony_anchor else self.color
+        tab = self.tabs.currentIndex() if tab is None else tab
+        source = self.seed
         hue, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in source))
         if tab == 0:
+            custom = self.harmony.currentIndex() == 7
+            self.custom_row.setVisible(custom)
+            if custom:
+                self.show_custom()
+                return
             base = interp(hue * 360, RGB_HUE, RYB)
             offsets = HARMONY_OFFSETS[self.harmony.currentIndex()]
             if offsets:
@@ -958,11 +1176,11 @@ class Main(QWidget):
             self.wheel.update()
         elif tab == 1:
             for i, (swatch, target, t) in enumerate(self.shades):
-                swatch.set(self.shade_overrides.get(i, mix(self.color, target, t)))
+                swatch.set(self.shade_overrides.get(i, mix(self.seed, target, t)))
         else:
-            panel, ink, muted, track = self.theme()
+            panel, ink, muted, track = self.theme(self.seed)
             accent = from_hsv(hue * 360 + 180, max(s, 0.5), max(v, 0.6))
-            defaults = [self.color, panel, ink, muted, track, accent]
+            defaults = [self.seed, panel, ink, muted, track, accent]
             if self.ui_colors is None:
                 self.ui_colors = list(defaults)
             else:
@@ -976,20 +1194,21 @@ class Main(QWidget):
             self.update_ui_labels()
 
     def _get_bg_pixmap(self):
-        key = (self.width(), self.height(), self.color)
+        under = tuple(self.bg_color or self.color)
+        key = (self.width(), self.height(), under)
         if self._bg_cache is not None and self._bg_cache_key == key:
             return self._bg_cache
 
         pix = QPixmap(self.size())
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        base = QColor(*self.color)
+        base = QColor(*under)
         gradient = QLinearGradient(0, 0, self.width(), self.height())
-        gradient.setColorAt(0.0, QColor(*mix(self.color, (255, 255, 255), 0.42)))
-        gradient.setColorAt(0.26, QColor(*mix(self.color, (255, 255, 255), 0.14)))
+        gradient.setColorAt(0.0, QColor(*mix(under, (255, 255, 255), 0.42)))
+        gradient.setColorAt(0.26, QColor(*mix(under, (255, 255, 255), 0.14)))
         gradient.setColorAt(0.55, base)
-        gradient.setColorAt(0.80, QColor(*mix(self.color, (0, 0, 0), 0.30)))
-        gradient.setColorAt(1.0, QColor(*mix(self.color, (0, 0, 0), 0.46)))
+        gradient.setColorAt(0.80, QColor(*mix(under, (0, 0, 0), 0.30)))
+        gradient.setColorAt(1.0, QColor(*mix(under, (0, 0, 0), 0.46)))
         p.fillRect(pix.rect(), gradient)
 
         for x, y, radius, target, strength in (
@@ -1002,13 +1221,25 @@ class Main(QWidget):
                 self.height() * y,
                 max(self.width(), self.height()) * radius,
             )
-            tint = QColor(*mix(self.color, target, strength))
+            tint = QColor(*mix(under, target, strength))
             edge = QColor(tint)
             edge.setAlpha(0)
             glow.setColorAt(0, tint)
             glow.setColorAt(1, edge)
             p.fillRect(pix.rect(), glow)
 
+        if PREFS["glass"]:  # цветные пятна, чтобы стеклу было что размывать
+            p.setPen(Qt.NoPen)
+            hue = QColor(*under).getHsv()[0]
+            for x, y, shift in ((.12, .72, 40), (.30, .10, -50), (.82, .30, 90), (.66, .92, -90)):
+                spot = QColor.fromHsv((max(hue, 0) + shift) % 360, 170, 235, 130)
+                center = QPointF(self.width() * x, self.height() * y)
+                soft = QRadialGradient(center, 230)  # мягкий край без резкой границы
+                soft.setColorAt(0, spot)
+                spot.setAlpha(0)
+                soft.setColorAt(1, spot)
+                p.setBrush(soft)
+                p.drawEllipse(center, 230, 230)
         p.end()
         self._bg_cache = pix
         self._bg_cache_key = key

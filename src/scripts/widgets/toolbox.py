@@ -1,13 +1,13 @@
 """Окно инструментов: контраст, зрение, экспорт, избранное, Minecraft."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QTabWidget, QVBoxLayout, QWidget)
 
 from scripts import tools
 from scripts.color_math import contrast, luminance, rgb_of, to_hex
 from scripts.settings import LANG
-from scripts.widgets.controls import CardFrame, button, header
+from scripts.widgets.controls import CardFrame, Segmented, button, header
 
 
 def chip(color, text="", slot=None):
@@ -122,7 +122,12 @@ class Toolbox(CardFrame):
     # ---------- экспорт и избранное ----------
     def build_files(self):
         box = self.page("tab_files")
-        box.addWidget(button(LANG["export"], self.export, True))
+        self.kind = Segmented(LANG["kinds"], lambda: None, 4)
+        box.addWidget(self.kind)
+        row = QHBoxLayout()
+        row.addWidget(button(LANG["export"], self.export, True))
+        row.addWidget(button(LANG["import"], self.app.import_flow))
+        box.addLayout(row)
         self.status = QLabel()
         box.addWidget(self.status)
         row = QHBoxLayout()
@@ -136,16 +141,8 @@ class Toolbox(CardFrame):
         self.list_favorites()
 
     def export(self):
-        path, chosen = QFileDialog.getSaveFileName(
-            self, LANG["export"], "palette.css",
-            "CSS (*.css);;JSON (*.json);;GIMP (*.gpl);;PNG (*.png)")
-        if not path:
-            return
-        try:
-            tools.export(path, self.app.palette_list())
-            self.status.setText(LANG["exported"])
-        except OSError:
-            self.status.setText(LANG["export_error"])
+        kind = ("ui", "harmony", "shade", "history")[self.kind.currentIndex()]
+        self.app.export_flow(self.app.palette_of(kind), self)
 
     def add_favorite(self):
         name = self.name.text().strip() or to_hex(self.app.color)
