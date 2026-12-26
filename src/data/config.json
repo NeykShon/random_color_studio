@@ -1,8 +1,8 @@
 {
   "product_name": "Студия случайного цвета",
-  "version": "beta 5.0",
+  "version": "beta 5.0 (1.1)",
   "author": "NeykShon",
   "GITHUB_URL": "https://github.com/NeykShon/random_color_studio",
   "hold_ms": 10000,
-  "default_lang": "ru_ru"
+  "default_lang": "en_us"
 }
