@@ -9,6 +9,8 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import (
+    QPen,
+    QPainterPath,
     QColor,
     QCursor,
     QImage,
@@ -95,6 +97,7 @@ class Main(QWidget):
         self._bg_cache = None
         self._bg_cache_key = None
         self._flow_image = self._flow_base = self._flow_base_key = None
+        self.wave_pixmap = None
         self._last_qss_theme = None
 
         self.anim = QVariantAnimation(
@@ -131,6 +134,7 @@ class Main(QWidget):
         self.status = QLabel(alignment=Qt.AlignCenter)
         self.spot = QWidget()  # место стикера в центре; сам стикер свободно летает над окном
         self.spot.setFixedSize(332, 332)
+        self.spot.setAttribute(Qt.WA_TransparentForMouseEvents)  # клики идут стикеру под ним
         middle.addWidget(self.spot, alignment=Qt.AlignHCenter)
         middle.addWidget(self.status)
         middle.addStretch()
@@ -455,7 +459,7 @@ class Main(QWidget):
             self.flow.stop()
             self.flow_anim.stop()
             self.flow_opacity = 0.0
-        elif flowing:
+        elif flowing or PREFS["animate_bg"]:
             # После изменения цвета выдерживаем паузу, но скрываем перелив
             # тем же плавным переходом, что и при снятии выделения.
             if self.bg_restore_timer.isActive():
@@ -539,8 +543,7 @@ class Main(QWidget):
         self._fade_bg_flow(0.0, 260)
 
     def _restore_bg_flow(self):
-        if (bg_animated() and self.active_swatch
-                and self.active_swatch.kind == "bg"):
+        if bg_animated() and (PREFS["animate_bg"] or self.editing_bg()):
             self._fade_bg_flow(1.0, 1050)
 
     def generate(self, origin=None):
@@ -576,7 +579,14 @@ class Main(QWidget):
         if not PREFS["animations"]:
             self.apply(color)
             return
+        self.anim.stop()
         self.wave = [self.color, color, origin or self.rect().center(), 0.0]
+        self.wave_pixmap = None
+        if not self.bg_lock.isChecked():  # новый фон рисуется один раз, волна его открывает
+            saved = self._display_bg_color
+            self._display_bg_color, self._bg_cache = tuple(color), None
+            self.wave_pixmap = self._get_bg_pixmap()
+            self._display_bg_color, self._bg_cache, self._bg_cache_key = saved, None, None
         self.anim.start()
 
     def wave_step(self, value):
@@ -584,18 +594,16 @@ class Main(QWidget):
             return
         start_col, target_col, _, _ = self.wave
         self.wave[3] = value
-        current = mix(start_col, target_col, value)
-        self.set_base_color(current)
-        # В большой цветовой волне фон уже имеет собственную анимацию;
-        # синхронизируем с ней статическую градиентную основу без второго tween.
-        self._display_bg_color = tuple(self.bg_color or current)
-        self._bg_cache = None
-        self._bg_cache_key = None
-        self.refresh(editor=False, tools=True, force_qss=False)
+        self.big.color = mix(start_col, target_col, value)  # на ходу меняется только стикер
+        self.big.update()
+        self.update_background()
 
     def wave_end(self):
         _, target_col, _, _ = self.wave
-        self.wave = None
+        self.wave = self.wave_pixmap = None
+        if not self.bg_lock.isChecked():  # фон уже открыт волной, повторно не перекрашиваем
+            self.bg_color_anim.stop()
+            self._display_bg_color, self._bg_cache = tuple(target_col), None
         self.apply(target_col)
 
     def set_base_color(self, color):
@@ -1182,6 +1190,8 @@ class Main(QWidget):
             self.dock_anim.stop()
             self.set_dock(self._dock_goal)
         self.spread.valueChanged.emit(self.spread.value())  # подпись на новом языке
+        if self.winter:
+            self.winter.update()
         self.update_hex_counter()
         self.refresh(force_qss=True)
 
@@ -1551,14 +1561,25 @@ class Main(QWidget):
             p.drawPixmap(0, 0, self._get_bg_pixmap())
 
         if self.wave:
-            p.setRenderHint(QPainter.Antialiasing)
             _, color, origin, t = self.wave
             radius = math.hypot(self.width(), self.height()) * t
-            p.setPen(Qt.NoPen)
-            wave_color = QColor(*color)
-            wave_color.setAlpha(int(170 * (1.0 - t * 0.55)))
-            p.setBrush(wave_color)
-            p.drawEllipse(QPointF(origin), radius, radius)
+            circle = QPainterPath()
+            circle.addEllipse(QPointF(origin), radius, radius)
+            if self.wave_pixmap is not None:
+                p.save()
+                p.setClipPath(circle)
+                p.drawPixmap(0, 0, self.wave_pixmap)
+                p.restore()
+            p.setRenderHint(QPainter.Antialiasing)
+            edge = QColor(*color)
+            edge.setAlpha(int(200 * (1.0 - t)))
+            if self.wave_pixmap is not None:  # мягкий гребень волны
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(edge, 18))
+            else:  # фон закреплён: просто тающий круг
+                p.setPen(Qt.NoPen)
+                p.setBrush(edge)
+            p.drawPath(circle)
 
     def editing_bg(self):
         return self.active_swatch is not None and self.active_swatch.kind == "bg"
