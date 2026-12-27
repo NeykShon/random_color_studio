@@ -117,6 +117,7 @@ class Main(QWidget):
         scroll.setWidget(inner)
         column = QVBoxLayout(self.left)
         column.addWidget(scroll)
+        self.bottom_row.setContentsMargins(12, 0, 12, 12)  # нижние кнопки на тех же отступах
         column.addLayout(self.bottom_row)  # всегда на виду, не прокручивается
         layout.addWidget(self.left)
 
@@ -223,8 +224,8 @@ class Main(QWidget):
             self.winter.raise_()
 
     def build_left(self, box):
-        box.setContentsMargins(12, 3, 12, 3)
-        box.setSpacing(5)
+        box.setContentsMargins(12, 12, 12, 0)  # сверху столько же, сколько по бокам
+        box.setSpacing(4)
         self.hex = HexLineEdit()
         self.hex.setObjectName("hex")
         self.hex.setFocusPolicy(Qt.ClickFocus)
