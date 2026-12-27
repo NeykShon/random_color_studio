@@ -20,7 +20,7 @@ PREFS_FILE = DATA_DIR / "user_settings.json"
 
 
 def load_prefs(default_lang: str) -> dict:
-    prefs = {"animations": True, "extras": True, "animate_bg": False, "intro": True, "lang": default_lang}
+    prefs = {"animations": True, "extras": True, "animate_bg": False, "lang": default_lang}
     try:
         with open(PREFS_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)

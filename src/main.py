@@ -64,7 +64,7 @@ from scripts.tools import NAMES, export, fix_contrast, load
 from scripts.widgets.studio import PreviewDialog
 from scripts.widgets.shadow import Shadow
 from scripts.widgets.appear import DialogFader
-from scripts.widgets.effects import Bubbles, Intro
+from scripts.widgets.effects import Bubbles
 from PySide6.QtCore import QRect
 from scripts.widgets.keys import IconButton, KeyButton
 from scripts.settings import FIRST_RUN
@@ -1237,10 +1237,6 @@ class Main(QWidget):
         )
         box.exec()
 
-    def play_intro(self):
-        if PREFS["intro"] and PREFS["animations"]:
-            Intro(self, LANG["app_name"])
-
     def toggle_right(self):
         if PREFS["animations"]:  # раскладка сдвинет место стикера: он доедет сам
             self.sticker_from, self.sticker_t = self.big.geometry(), 0.0
@@ -1767,7 +1763,6 @@ def main():
         app.installEventFilter(dialogs)
         window = Main()
         window.show()
-        QTimer.singleShot(0, window.play_intro)
         sys.exit(app.exec())
     except Exception as exc:
         log.exception(f"Критическая ошибка при работе приложения: {exc}")

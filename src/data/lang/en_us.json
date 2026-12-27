@@ -135,6 +135,5 @@
   "history_more": "All ({n})",
   "export_vision": "Export vision palettes…",
   "help_history": "Up to 30 recent colors. Left click selects a color, right click builds palettes from it. History colors are read-only.",
-  "tip_copy_hex": "Copy HEX code",
-  "opt_intro": "Show the intro animation on startup"
+  "tip_copy_hex": "Copy HEX code"
 }
