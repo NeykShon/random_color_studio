@@ -63,6 +63,9 @@ from scripts.widgets.toolbox import Toolbox
 from scripts.tools import NAMES, export, fix_contrast, load
 from scripts.widgets.studio import PreviewDialog
 from scripts.widgets.shadow import Shadow
+from scripts.widgets.appear import DialogFader
+from scripts.widgets.effects import Bubbles, Intro
+from PySide6.QtCore import QRect
 from scripts.widgets.keys import IconButton, KeyButton
 from scripts.settings import FIRST_RUN
 from scripts.widgets.dialogs import LanguageDialog
@@ -202,6 +205,12 @@ class Main(QWidget):
         self.bg_color_anim.valueChanged.connect(self._set_bg_surface_color)
         self.bg_restore_timer = QTimer(self, singleShot=True, interval=2000)
         self.bg_restore_timer.timeout.connect(self._restore_bg_flow)
+        for b in self.left.findChildren(KeyButton):
+            b.spread = b.key in ("P", "T", "I", "E")
+        self.sticker_from, self.sticker_t = None, 1.0
+        self.sticker_anim = QVariantAnimation(self, duration=260, startValue=0.0, endValue=1.0,
+                                              easingCurve=QEasingCurve.InOutCubic)
+        self.sticker_anim.valueChanged.connect(self.slide_sticker)
         self.load_state()
         self._display_bg_color = tuple(self.bg_color or self.color)
         # При включении закрепления фиксируем текущий видимый цвет фона.
@@ -255,6 +264,7 @@ class Main(QWidget):
         self._hex_invalid_text = None
         self.rgb = QLabel(objectName="muted")
         box.addWidget(self.rgb)
+        box.addSpacing(8)  # отделяет блок HEX от остального
 
         self.editing_target = QLabel(objectName="target_badge")
         self.editing_target.setWordWrap(True)
@@ -334,7 +344,7 @@ class Main(QWidget):
         box.addWidget(QLabel(LANG["history_label"]))
         grid = QGridLayout()
         grid.setSpacing(4)
-        self.cells = [Swatch(self, 32) for _ in range(10)]
+        self.cells = [Swatch(self, 27) for _ in range(10)]
         for i, cell in enumerate(self.cells):
             cell.kind, cell.index = "history", i
             cell.font_px = 10  # пять кодов в ряд
@@ -418,6 +428,7 @@ class Main(QWidget):
             grid.addWidget(s, i // 3 * 2 + 1, i % 3)
             self.roles.append((s, label, name))
         v.addLayout(grid)
+        v.addSpacing(16)
         v.addWidget(button(LANG["fix_ui"], self.fix_ui_contrast, True))
         v.addWidget(button(LANG["fix_ui_aaa"], lambda: self.fix_ui_contrast(7.0), True))
         v.addWidget(button(LANG["lock"], self.toggle_lock))
@@ -681,6 +692,8 @@ class Main(QWidget):
         # Применяем RGB напрямую к выбранному объекту: не прогоняем HEX через
         # округление каналов редактора RGB/HSV/LCH.
         self.put_color(rgb_of(color))
+        if text == "BB1E00" and PREFS["extras"] and PREFS["animations"]:
+            Bubbles(self)
 
     def set_active_color(self, color):
         for (name, bar, spin), value in zip(
@@ -892,6 +905,7 @@ class Main(QWidget):
                 "seed": self.seed, "bg": self.bg_color, "bg_lock": self.bg_lock.isChecked(),
                 "custom": self.custom, "spread": self.spread.value(),
                 "random": self.randomize.isChecked(),
+                "right_open": not self.right.isHidden(),
                 "shades": self.shade_overrides,
                 "harmony": [[k[0], k[1], v] for k, v in self.harmony_overrides.items()]}
         try:
@@ -922,6 +936,8 @@ class Main(QWidget):
         self.randomize.setChecked(bool(data.get("random")))
         self.shade_overrides.update({int(k): tuple(v) for k, v in data.get("shades", {}).items()})
         self.harmony_overrides.update({(k, i): tuple(v) for k, i, v in data.get("harmony", [])})
+        if data.get("right_open") is False:
+            self.right.hide()
 
     def closeEvent(self, e):
         self.record()
@@ -1221,11 +1237,24 @@ class Main(QWidget):
         )
         box.exec()
 
+    def play_intro(self):
+        if PREFS["intro"] and PREFS["animations"]:
+            Intro(self, LANG["app_name"])
+
     def toggle_right(self):
+        if PREFS["animations"]:  # раскладка сдвинет место стикера: он доедет сам
+            self.sticker_from, self.sticker_t = self.big.geometry(), 0.0
+            self.sticker_anim.stop()
+            self.sticker_anim.start()
         self.right.setVisible(self.right.isHidden())
         if self.winter:
             self.winter.raise_()
         QTimer.singleShot(0, self.place_menus)
+        self.save_state()
+
+    def slide_sticker(self, value):
+        self.sticker_t = float(value)
+        self.move_sticker()
 
     def escape(self):
         if self.mosaic and self.mosaic.isVisible():
@@ -1557,10 +1586,17 @@ class Main(QWidget):
         x = self.left.geometry().right() + 13
         y = self.picked_card.y() - 8 - side  # не ниже нижней плашки
         t = self.dock
-        self.big.setGeometry(round(home.x() + (x - home.x()) * t),
+        goal = QRect(round(home.x() + (x - home.x()) * t),
                              round(home.y() + (y - home.y()) * t),
                              round(home.width() + (side - home.width()) * t),
                              round(home.height() + (side - home.height()) * t))
+        if self.sticker_from is not None and self.sticker_t < 1.0:
+            was, k = self.sticker_from, self.sticker_t
+            goal = QRect(*(round(p + (q - p) * k) for p, q in zip(
+                (was.x(), was.y(), was.width(), was.height()),
+                (goal.x(), goal.y(), goal.width(), goal.height()))))
+        self.big.setGeometry(goal)
+
 
     def toggle_history(self):
         menu = self.history_menu
@@ -1727,8 +1763,11 @@ def main():
             dialog = LanguageDialog()
             dialog.exec()
             save_prefs({"lang": dialog.code})
+        dialogs = DialogFader(app)
+        app.installEventFilter(dialogs)
         window = Main()
         window.show()
+        QTimer.singleShot(0, window.play_intro)
         sys.exit(app.exec())
     except Exception as exc:
         log.exception(f"Критическая ошибка при работе приложения: {exc}")

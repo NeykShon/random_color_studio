@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from scripts.color_math import luminance, to_hex
 from scripts.settings import LANG, PREFS
+from scripts.widgets.appear import set_visible
 
 
 class HexLineEdit(QLineEdit):
@@ -104,6 +105,9 @@ class CardFrame(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent, objectName="card")
         self._bg = QColor("#FFFFFF")
+
+    def setVisible(self, visible):
+        set_visible(self, visible, lambda v: QFrame.setVisible(self, v))
 
     def setBgColor(self, color):
         c = QColor(*color)
