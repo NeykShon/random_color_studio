@@ -383,7 +383,8 @@ class WinterOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
 
-        for x, y, r, _, phase, detailed in self.flakes:
+        flakes = self.flakes if PREFS["animations"] else []  # без анимаций снега нет
+        for x, y, r, _, phase, detailed in flakes:
             # у снежинки 60-градусная симметрия: 12 поворотов по 5 градусов хватает
             turn = int(math.degrees(self._phase * 0.4 + phase) / 5) % 12 if detailed else 0
             pix, half = self._sprite(round(r * 2) / 2, detailed, turn)

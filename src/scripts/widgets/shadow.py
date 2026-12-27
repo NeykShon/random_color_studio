@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
-PAD, DROP, LAYERS = 14, 3, 12
+PAD, DROP, LAYERS = 8, 3, 4
 
 
 class Shadow(QWidget):
@@ -36,7 +36,7 @@ class Shadow(QWidget):
             p = QPainter(self._cache)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 7))
+            p.setBrush(QColor(0, 0, 0, 9))
             inner = QRectF(self.rect()).adjusted(PAD, PAD, -PAD, -PAD)
             for i in range(LAYERS):
                 grow = PAD * (i + 1) / LAYERS
