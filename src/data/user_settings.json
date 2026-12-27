@@ -2,5 +2,6 @@
   "animations": true,
   "extras": false,
   "animate_bg": true,
+  "intro": false,
   "lang": "ru_ru"
 }

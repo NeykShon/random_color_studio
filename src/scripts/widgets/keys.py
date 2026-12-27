@@ -14,6 +14,7 @@ class KeyButton(QPushButton):
     """Подпись и рядом «клавиша» с горячей кнопкой."""
     def __init__(self, text, key, slot, primary=False):
         super().__init__(text)
+        self.spread = False  # подпись слева, клавиша у правого края
         self.key = key
         self.setProperty("primary", primary)
         _ready(self, slot)
@@ -42,10 +43,13 @@ class KeyButton(QPushButton):
         text_w = self.fontMetrics().horizontalAdvance(self.text())
         cap_w = self.cap_width()
         x = max(4, (self.width() - text_w - 6 - cap_w) / 2)
+        cap_x = x + text_w + 6
+        if self.spread:
+            x, cap_x = 10, self.width() - cap_w - 8
         p.setPen(ink)
         p.drawText(QRectF(x, 0, text_w + 2, self.height()), Qt.AlignVCenter, self.text())
 
-        cap = QRectF(x + text_w + 6, (self.height() - 18) / 2, cap_w, 16)
+        cap = QRectF(cap_x, (self.height() - 18) / 2, cap_w, 16)
         side, face, edge = QColor(ink), QColor(ink), QColor(ink)
         side.setAlpha(110)
         face.setAlpha(28)
