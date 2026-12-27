@@ -63,6 +63,9 @@ from scripts.widgets.toolbox import Toolbox
 from scripts.tools import NAMES, export, fix_contrast, load
 from scripts.widgets.studio import PreviewDialog
 from scripts.widgets.shadow import Shadow
+from scripts.widgets.keys import IconButton, KeyButton
+from scripts.settings import FIRST_RUN
+from scripts.widgets.dialogs import LanguageDialog
 from scripts.widgets.fader import Fader
 from scripts.widgets.history import HistoryPanel
 from scripts.settings import bg_animated
@@ -239,15 +242,13 @@ class Main(QWidget):
         row.addWidget(help_button("help_left"))
         box.addLayout(row)
         hex_tools = QHBoxLayout()
-        self.hex_counter = QLabel(LANG["hex_remaining"].format(n=6), objectName="muted")
-        hex_tools.addWidget(self.hex_counter)
-        hex_tools.addStretch(1)
-        self.paste_hex_button = button(LANG["btn_paste"], self.paste_hex)
-        self.paste_hex_button.setFixedHeight(28)
+        self.copy_hex_button = IconButton("copy", LANG["tip_copy_hex"],
+                                          lambda: self.copy(to_hex(self.selected)))
+        self.paste_hex_button = IconButton("paste", LANG["btn_paste"], self.paste_hex)
+        hex_tools.addWidget(self.copy_hex_button)
         hex_tools.addWidget(self.paste_hex_button)
+        hex_tools.addStretch(1)
         box.addLayout(hex_tools)
-        self.hex_error_timer = QTimer(self, singleShot=True, interval=1600)
-        self.hex_error_timer.timeout.connect(self.clear_invalid_hex)
         self.hex_blink_timer = QTimer(self, interval=170)
         self.hex_blink_timer.timeout.connect(self._blink_hex_error)
         self._hex_blinks = 0
@@ -260,14 +261,14 @@ class Main(QWidget):
         box.addWidget(self.editing_target)
 
         row = QHBoxLayout()
-        self.picker_button = button(LANG["btn_picker"], self.toggle_picker)
+        self.picker_button = KeyButton(LANG["btn_picker"], "P", self.toggle_picker)
         row.addWidget(self.picker_button)
-        row.addWidget(button(LANG["btn_image"], lambda: self.open_image()))
+        row.addWidget(KeyButton(LANG["btn_image"], "I", lambda: self.open_image()))
         box.addLayout(row)
         row = QHBoxLayout()
-        self.tools_button = button(LANG["btn_tools"], self.open_tools)
+        self.tools_button = KeyButton(LANG["btn_tools"], "T", self.open_tools)
         row.addWidget(self.tools_button)
-        row.addWidget(button(LANG["btn_screen"], self.pick_screen))
+        row.addWidget(KeyButton(LANG["btn_screen"], "E", self.pick_screen))
         box.addLayout(row)
 
         row = QHBoxLayout()
@@ -278,7 +279,7 @@ class Main(QWidget):
         row.addStretch()
         box.addLayout(row)
 
-        self.new = button(LANG["btn_new_color"], lambda: None, True)
+        self.new = KeyButton(LANG["btn_new_color"], "Space", lambda: None, True)
         self.new.pressed.connect(self.press_new)
         self.new.released.connect(self.release_new)
         box.addWidget(self.new)
@@ -340,13 +341,13 @@ class Main(QWidget):
             grid.addWidget(cell, i // 5, i % 5)
         box.addLayout(grid)
         row = QHBoxLayout()
-        row.addWidget(button(LANG["btn_add_history"], lambda: self.apply(self.color)))
+        row.addWidget(KeyButton(LANG["btn_add_history"], "S", lambda: self.apply(self.color)))
         self.history_button = button("", self.toggle_history)
         row.addWidget(self.history_button)
         box.addLayout(row)
         box.addStretch()
         row = self.bottom_row = QHBoxLayout()
-        row.addWidget(button(LANG["btn_panel"], self.toggle_right))
+        row.addWidget(KeyButton(LANG["btn_panel"], "D", self.toggle_right))
         row.addWidget(button(LANG["btn_settings"], self.open_settings))
         row.addWidget(button(LANG["btn_about"], self.about))
 
@@ -607,15 +608,11 @@ class Main(QWidget):
         self.refresh(force_qss=True)
 
     def update_hex_counter(self, text=None):
-        remaining = max(0, 6 - len(self.hex.text()))
-        self.hex_counter.setText(LANG["hex_remaining"].format(n=remaining))
+        """Правка текста снимает признак ошибки."""
         if self._hex_invalid_text is not None and self.hex.text() != self._hex_invalid_text:
-            self.hex_error_timer.stop()
             self.hex_blink_timer.stop()
             self._hex_invalid_text = None
-            self.hex.setProperty("hexInvalid", False)
-            self.hex.style().unpolish(self.hex)
-            self.hex.style().polish(self.hex)
+            self.set_hex_red(False)
 
     @staticmethod
     def normalize_hex_text(text):
@@ -638,6 +635,7 @@ class Main(QWidget):
         cleaned = raw.strip().replace("#", "").replace(" ", "")
         if not cleaned or len(cleaned) > 6 or any(ch not in "0123456789abcdefABCDEF" for ch in cleaned):
             self.hex.setText(cleaned[:6])
+            self.hex.setFocus()  # введённое остаётся, его можно поправить
             self.show_invalid_hex()
             return
         self.hex.setText(cleaned.upper())
@@ -645,33 +643,24 @@ class Main(QWidget):
         self.hex.setCursorPosition(len(cleaned))
         self.enter_hex()
 
-    def show_invalid_hex(self):
-        self.hex_error_timer.stop()
-        self.hex_blink_timer.stop()
-        self._hex_invalid_text = self.hex.text()
-        self._hex_blinks = 0
-        self.hex.setProperty("hexInvalid", True)
+    def set_hex_red(self, red):
+        self.hex.setProperty("hexInvalid", red)
         self.hex.style().unpolish(self.hex)
         self.hex.style().polish(self.hex)
+        self.hex.update()
+
+    def show_invalid_hex(self):
+        """Текст мерцает красным и остаётся в поле."""
+        self._hex_invalid_text = self.hex.text()
+        self._hex_blinks = 0
+        self.set_hex_red(True)
         self.hex_blink_timer.start()
-        self.hex_error_timer.start()
 
     def _blink_hex_error(self):
         self._hex_blinks += 1
-        self.hex.setProperty("hexInvalid", self._hex_blinks % 2 == 0)
-        self.hex.style().unpolish(self.hex)
-        self.hex.style().polish(self.hex)
-        if self._hex_blinks >= 4:
+        self.set_hex_red(self._hex_blinks % 2 == 0)
+        if self._hex_blinks >= 7:  # заканчиваем обычным цветом
             self.hex_blink_timer.stop()
-
-    def clear_invalid_hex(self):
-        if self._hex_invalid_text is not None and self.hex.text() == self._hex_invalid_text:
-            self.hex.clear()
-        self._hex_invalid_text = None
-        self.hex_blink_timer.stop()
-        self.hex.setProperty("hexInvalid", False)
-        self.hex.style().unpolish(self.hex)
-        self.hex.style().polish(self.hex)
 
     def enter_hex(self):
         text = self.normalize_hex_text(self.hex.text())
@@ -684,10 +673,10 @@ class Main(QWidget):
         if not color.isValid():
             self.show_invalid_hex()
             return
-        self.hex_error_timer.stop()
         self.hex_blink_timer.stop()
         self._hex_invalid_text = None
-        self.hex.setProperty("hexInvalid", False)
+        self.hex_blink_timer.stop()
+        self.set_hex_red(False)
         self.hex.clearFocus()
         # Применяем RGB напрямую к выбранному объекту: не прогоняем HEX через
         # округление каналов редактора RGB/HSV/LCH.
@@ -1306,8 +1295,10 @@ class Main(QWidget):
                     font-size:12px;
                     font-weight:bold;
                 }}
-                #hex {{ font-size:28px; font-weight:bold }}
-                #hex[hexInvalid="true"] {{ border:2px solid #D83A4E; }}
+                #hex {{ font-size:28px; font-weight:bold;
+                    font-family:"Consolas", "DejaVu Sans Mono", "Courier New", monospace }}
+                #hex[hexInvalid="true"] {{ color:#D83A4E; }}
+                QToolTip {{ background:{panel}; color:{ink}; border:1px solid {muted}; padding:4px }}
                 QLineEdit, QDoubleSpinBox, QPushButton {{
                     background:{track}; border:0; border-radius:5px; padding:7px }}
                 QPushButton {{ border:1px solid transparent; padding:6px }}
@@ -1732,6 +1723,10 @@ def main():
     try:
         app = QApplication(sys.argv)
         app.setStyle("Fusion")
+        if FIRST_RUN:
+            dialog = LanguageDialog()
+            dialog.exec()
+            save_prefs({"lang": dialog.code})
         window = Main()
         window.show()
         sys.exit(app.exec())

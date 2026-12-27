@@ -3,7 +3,7 @@
   "sticker_tooltip": "Select the main color for editing",
   "btn_copy": "Copy",
   "btn_apply": "Apply",
-  "btn_new_color": "New color  (Space)",
+  "btn_new_color": "New color",
   "spread_label": "Channel spread: up to {v}",
   "chk_random_spread": "Random spread",
   "modes": [
@@ -13,10 +13,10 @@
     "OKLCH"
   ],
   "history_label": "History",
-  "btn_add_history": "+ history  (S)",
-  "btn_panel": "Panel  (D)",
+  "btn_add_history": "+ history",
+  "btn_panel": "Panel",
   "btn_about": "About",
-  "btn_picker": "Palette  (P)",
+  "btn_picker": "Palette",
   "picker_title": "Quick color picker",
   "tab_harmonies": "Harmonies",
   "tab_shades": "Shades",
@@ -62,7 +62,7 @@
   "about_body": "<b>{product_name}</b>, version {version}<br>Author: {author}<br>Made with the help of AI<br><br>The source code is open. You may freely modify and distribute it as long as the author's name is kept.<br><br><a href='{github_url}'>{github_url}</a>",
   "app_name": "Random Color Studio",
   "btn_settings": "Settings",
-  "btn_image": "Image  (I)",
+  "btn_image": "Image",
   "settings_title": "Settings",
   "opt_no_animations": "Disable animations",
   "opt_no_extras": "Disable easter eggs and decorations",
@@ -82,8 +82,8 @@
   "edit_harmony": "Editing: {name} — Color #{n}",
   "edit_shade": "Editing: {name} ({p}%)",
   "edit_history": "Editing: History — #{n}",
-  "btn_tools": "Tools  (T)",
-  "btn_screen": "From screen  (E)",
+  "btn_tools": "Tools",
+  "btn_screen": "From screen",
   "tools_title": "Tools",
   "tab_contrast": "Contrast",
   "tab_vision": "Vision",
@@ -128,12 +128,12 @@
     "Shades",
     "History"
   ],
-  "hex_remaining": "Remaining: {n}",
   "btn_paste": "Paste",
   "fix_ui_aaa": "Fix text to AAA",
   "history_readonly": "History colors are read-only",
   "opt_animate_bg": "Always animate the background",
   "history_more": "All ({n})",
   "export_vision": "Export vision palettes…",
-  "help_history": "Up to 30 recent colors. Left click selects a color, right click builds palettes from it. History colors are read-only."
+  "help_history": "Up to 30 recent colors. Left click selects a color, right click builds palettes from it. History colors are read-only.",
+  "tip_copy_hex": "Copy HEX code"
 }

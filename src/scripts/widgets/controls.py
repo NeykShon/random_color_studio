@@ -42,6 +42,17 @@ class HexLineEdit(QLineEdit):
         painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
         painter.setFont(self.font())
         painter.drawText(6, 0, 19, self.height(), Qt.AlignVCenter | Qt.AlignLeft, "#")
+        missing = 6 - len(self.text())
+        if missing > 0:  # тире на местах недостающих символов, сразу за набранными
+            metrics = self.fontMetrics()
+            typed = metrics.horizontalAdvance(self.text()[:self.cursorPosition()])
+            x = self.cursorRect().center().x() - typed + metrics.horizontalAdvance(self.text())
+            color = QColor("#D83A4E") if self.property("hexInvalid") else QColor(
+                self.palette().color(QPalette.ColorRole.Text))
+            color.setAlpha(230 if self.property("hexInvalid") else 80)
+            painter.setPen(color)
+            painter.drawText(QRectF(x, 0, self.width(), self.height()),
+                             Qt.AlignVCenter | Qt.AlignLeft, "-" * missing)
         painter.end()
 
     def keyPressEvent(self, event):

@@ -11,6 +11,23 @@ from scripts.widgets.controls import CheckBox, Segmented, button, help_button
 LANGUAGES = (("ru_ru", "Русский"), ("en_us", "English"))
 
 
+class LanguageDialog(QDialog):
+    """Первый запуск: выбор языка. Закрытие окна оставляет английский."""
+    def __init__(self):
+        super().__init__()
+        self.code = "en_us"
+        self.setWindowTitle("Language / Язык")
+        box = QVBoxLayout(self)
+        box.addWidget(QLabel("Choose your language\nВыберите язык", alignment=Qt.AlignCenter))
+        for code, name in (("en_us", "English"), ("ru_ru", "Русский")):
+            box.addWidget(button(name, lambda c=code: self.choose(c)))
+        self.setMinimumWidth(280)
+
+    def choose(self, code):
+        self.code = code
+        self.accept()
+
+
 class SettingsDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
