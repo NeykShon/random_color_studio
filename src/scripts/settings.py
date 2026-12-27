@@ -44,6 +44,7 @@ def bg_animated() -> bool:
     return PREFS["animations"] or PREFS["animate_bg"]
 
 
+FIRST_RUN = not PREFS_FILE.exists()  # настроек ещё нет: спросим язык
 CONFIG = load_config()
-PREFS = load_prefs(CONFIG.get("default_lang", "ru_ru"))
+PREFS = load_prefs(CONFIG.get("default_lang", "en_us"))
 LANG = load_lang(PREFS["lang"])
