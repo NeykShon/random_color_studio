@@ -405,7 +405,8 @@ class ColorSticker(QLabel):
             easingCurve=QEasingCurve.OutCubic,
         )
         self._anim.valueChanged.connect(self._set_lift_value)
-        self.setFixedSize(332, 332)
+        self.resize(332, 332)  # размер задаёт окно: в углу стикер меньше
+        self._cache = {}
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(LANG["sticker_tooltip"])
 
@@ -419,7 +420,7 @@ class ColorSticker(QLabel):
         self.lifted = state
         self._anim.stop()
         if not PREFS["animations"]:
-            # Отключённые анимации не должны менять сам стикер при выборе фона.
+            self._set_lift_value(1.0 if state else 0.0)
             return
         self._anim.setStartValue(self._lift)
         self._anim.setEndValue(1.0 if state else 0.0)
@@ -430,11 +431,27 @@ class ColorSticker(QLabel):
         self.update()
 
     def paintEvent(self, _):
+        """Стикер рисуется в картинку один раз, при движении она только копируется."""
+        ratio = self.devicePixelRatioF()
+        key = (tuple(self.color), round(self._lift * 24), LANG["sticker_subtitle"], ratio)
+        pix = self._cache.get(key)
+        if pix is None:
+            if len(self._cache) > 40:
+                self._cache.clear()
+            pix = QPixmap(int(332 * ratio), int(332 * ratio))
+            pix.setDevicePixelRatio(ratio)
+            pix.fill(Qt.transparent)
+            painter = QPainter(pix)
+            painter.setRenderHint(QPainter.Antialiasing)
+            self._draw(painter, key[1] / 24)
+            painter.end()
+            self._cache[key] = pix
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        t = self._lift
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawPixmap(self.rect(), pix)
 
-        p.translate(self.width() / 2 - 4 * t, self.height() / 2 - 7 * t)
+    def _draw(self, p, t):
+        p.translate(166 - 4 * t, 166 - 7 * t)
         p.rotate(-5 * t)
         scale = 1.0 + 0.03 * t
         p.scale(scale, scale)
@@ -486,15 +503,17 @@ class ColorSticker(QLabel):
             p2 = QPointF(right - fold, bottom)
             tip = QPointF(right - fold * 0.88, bottom - fold * 0.88)
 
-            under_shadow = QPolygonF([
-                p1,
-                p2,
-                QPointF(tip.x() - 4 * t, tip.y() + 4 * t),
-            ])
-            p.setBrush(QColor(0, 0, 0, int(55 * t)))
-            p.drawPolygon(under_shadow)
+            def curl(shift):
+                """Отворот одной плавной дугой, без углов."""
+                move = QPointF(-shift, shift)
+                path = QPainterPath(p1)
+                path.cubicTo(p1 + (tip - p1) * 0.92 + move, p2 + (tip - p2) * 0.92 + move, p2)
+                path.closeSubpath()
+                return path
 
-            flap = QPolygonF([p1, tip, p2])
+            p.setBrush(QColor(0, 0, 0, int(55 * t)))
+            p.drawPath(curl(4 * t))
+
             flap_grad = QLinearGradient(
                 tip,
                 QPointF((p1.x() + p2.x()) / 2, (p1.y() + p2.y()) / 2),
@@ -505,7 +524,7 @@ class ColorSticker(QLabel):
             flap_grad.setColorAt(1.0, QColor(*back_shade))
             p.setBrush(flap_grad)
             p.setPen(QPen(QColor(0, 0, 0, 35), 0.8))
-            p.drawPolygon(flap)
+            p.drawPath(curl(0))
             p.setPen(Qt.NoPen)
 
         ink = QColor("#000000" if luminance(self.color) > .18 else "#FFFFFF")

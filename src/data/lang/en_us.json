@@ -131,5 +131,8 @@
   "hex_remaining": "Remaining: {n}",
   "btn_paste": "Paste",
   "fix_ui_aaa": "Fix text to AAA",
-  "history_readonly": "History colors are read-only"
+  "history_readonly": "History colors are read-only",
+  "opt_animate_bg": "Always animate the background",
+  "history_more": "▾ Show all ({n})",
+  "history_less": "▴ Collapse history"
 }

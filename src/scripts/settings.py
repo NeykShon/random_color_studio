@@ -20,7 +20,7 @@ PREFS_FILE = DATA_DIR / "user_settings.json"
 
 
 def load_prefs(default_lang: str) -> dict:
-    prefs = {"animations": True, "extras": True, "lang": default_lang}
+    prefs = {"animations": True, "extras": True, "animate_bg": False, "lang": default_lang}
     try:
         with open(PREFS_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
@@ -37,6 +37,11 @@ def save_prefs(values: dict) -> None:
     LANG.update(load_lang(PREFS["lang"]))
     with open(PREFS_FILE, "w", encoding="utf-8") as f:
         json.dump(PREFS, f, indent=2)
+
+
+def bg_animated() -> bool:
+    """Фон движется, если анимации включены или отмечено «всегда анимировать фон»."""
+    return PREFS["animations"] or PREFS["animate_bg"]
 
 
 CONFIG = load_config()

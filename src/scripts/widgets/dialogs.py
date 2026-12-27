@@ -22,10 +22,12 @@ class SettingsDialog(QDialog):
         self.no_anim.setChecked(not PREFS["animations"])
         self.no_extras = CheckBox(LANG["opt_no_extras"])
         self.no_extras.setChecked(not PREFS["extras"])
+        self.animate_bg = CheckBox(LANG["opt_animate_bg"])
+        self.animate_bg.setChecked(PREFS["animate_bg"])
         self.lang = Segmented([name for _, name in LANGUAGES], lambda: None, 2)
         codes = [code for code, _ in LANGUAGES]
         self.lang.group.button(codes.index(PREFS["lang"])).setChecked(True)
-        for widget in (self.no_anim, self.no_extras, QLabel(LANG["opt_language"]), self.lang):
+        for widget in (self.no_anim, self.animate_bg, self.no_extras, QLabel(LANG["opt_language"]), self.lang):
             box.addWidget(widget)
         row = QHBoxLayout()
         row.addWidget(button(LANG["btn_cancel"], self.reject))
@@ -35,6 +37,7 @@ class SettingsDialog(QDialog):
     def values(self):
         return {
             "animations": not self.no_anim.isChecked(),
+            "animate_bg": self.animate_bg.isChecked(),
             "extras": not self.no_extras.isChecked(),
             "lang": LANGUAGES[self.lang.currentIndex()][0],
         }
@@ -178,7 +181,7 @@ class ImageDialog(QDialog):
             b.setStyleSheet(f"QPushButton {{ background:{to_hex(color)}; color:{ink} }}")
             self.colors.addWidget(b)
         rest = [c for c in self.app.history if c not in colors]
-        self.app.history = (colors + rest)[:10]
+        self.app.history = (colors + rest)[:30]
         self.app.refresh(tools=False)
         self.app.save_state()
 
