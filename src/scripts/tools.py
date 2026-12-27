@@ -17,12 +17,15 @@ def export(path, palette):
     path = Path(path)
     kind = path.suffix.lower()
     if kind == ".png":
-        image = QImage(140 * len(palette), 180, QImage.Format_RGB32)
+        cols = min(7, len(palette))  # по семь в ряд: так читается и длинная палитра
+        image = QImage(140 * cols, 180 * ((len(palette) + cols - 1) // cols), QImage.Format_RGB32)
+        image.fill(QColor("#202020"))
         p = QPainter(image)
         for i, (name, color) in enumerate(palette):
-            p.fillRect(i * 140, 0, 140, 180, QColor(*color))
+            x, y = i % cols * 140, i // cols * 180
+            p.fillRect(x, y, 140, 180, QColor(*color))
             p.setPen(QColor("#000" if luminance(color) > .18 else "#fff"))
-            p.drawText(i * 140, 120, 140, 50, Qt.AlignCenter, f"{name}\n{to_hex(color)}")
+            p.drawText(x, y + 120, 140, 50, Qt.AlignCenter, f"{name}\n{to_hex(color)}")
         p.end()
         if not image.save(str(path)):
             raise OSError(path)

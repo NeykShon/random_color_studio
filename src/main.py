@@ -63,6 +63,8 @@ from scripts.widgets.toolbox import Toolbox
 from scripts.tools import NAMES, export, fix_contrast, load
 from scripts.widgets.studio import PreviewDialog
 from scripts.widgets.shadow import Shadow
+from scripts.widgets.fader import Fader
+from scripts.widgets.history import HistoryPanel
 from scripts.settings import bg_animated
 from scripts.settings import DATA_DIR
 
@@ -75,7 +77,7 @@ def is_winter_holiday(today=None):
 class Main(QWidget):
     def __init__(self):
         super().__init__()
-        self.winter = self.picker = self.toolbox = None  # resizeEvent может прийти раньше, чем они созданы
+        self.winter = self.picker = self.toolbox = self.history_menu = None  # resizeEvent может прийти раньше, чем они созданы
         self.setWindowTitle(LANG["app_name"])
         self.resize(1280, 780)
         self.setMinimumSize(1160, 600)
@@ -97,18 +99,8 @@ class Main(QWidget):
         self._bg_cache = None
         self._bg_cache_key = None
         self._flow_image = self._flow_base = self._flow_base_key = None
-        self.wave_pixmap = None
         self._last_qss_theme = None
 
-        self.anim = QVariantAnimation(
-            self,
-            duration=420,
-            startValue=0.0,
-            endValue=1.0,
-            easingCurve=QEasingCurve.OutCubic,
-        )
-        self.anim.valueChanged.connect(self.wave_step)
-        self.anim.finished.connect(self.wave_end)
         self.hold = QTimer(self, singleShot=True, interval=CONFIG["hold_ms"])
         self.hold.timeout.connect(self.show_mosaic)
         self.mosaic = None
@@ -121,6 +113,7 @@ class Main(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget(objectName="page")
         self.build_left(QVBoxLayout(inner))
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # без полосы, колесо работает
         scroll.setWidget(inner)
         column = QVBoxLayout(self.left)
         column.addWidget(scroll)
@@ -178,7 +171,10 @@ class Main(QWidget):
 
         self.picker = ColorPicker(self, LANG["picker_title"])
         self.toolbox = Toolbox(self)
-        for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox):
+        self.history_menu = HistoryPanel(self)
+        self.fader = Fader(self)
+        for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox,
+                      self.history_menu):
             Shadow(panel)
         self.spot.installEventFilter(self)
         self.picked_card.installEventFilter(self)
@@ -217,6 +213,8 @@ class Main(QWidget):
         log.info(f"Приложение запущено. Стартовый цвет: {to_hex(self.color)}")
 
     def resizeEvent(self, e):
+        if getattr(self, "fader", None):
+            self.fader.finish()
         super().resizeEvent(e)
         if self.toolbox:
             self.place_menus()
@@ -225,8 +223,8 @@ class Main(QWidget):
             self.winter.raise_()
 
     def build_left(self, box):
-        box.setContentsMargins(12, 12, 12, 12)
-        box.setSpacing(8)
+        box.setContentsMargins(12, 3, 12, 3)
+        box.setSpacing(5)
         self.hex = HexLineEdit()
         self.hex.setObjectName("hex")
         self.hex.setFocusPolicy(Qt.ClickFocus)
@@ -295,7 +293,7 @@ class Main(QWidget):
         self.randomize.setFocusPolicy(Qt.NoFocus)
         self.randomize.toggled.connect(lambda on: self.spread.setDisabled(on))
         box.addWidget(self.randomize)
-        box.addSpacing(14)
+        box.addSpacing(4)
         self.mode = Segmented(LANG["modes"], lambda: self.sync_editor(), 4)
         box.addWidget(self.mode)
         self.channels = []
@@ -334,18 +332,17 @@ class Main(QWidget):
         box.addWidget(QLabel(LANG["history_label"]))
         grid = QGridLayout()
         grid.setSpacing(4)
-        self.history_open = False
-        self.cells = [Swatch(self, 32) for _ in range(30)]
+        self.cells = [Swatch(self, 32) for _ in range(10)]
         for i, cell in enumerate(self.cells):
             cell.kind, cell.index = "history", i
             cell.font_px = 10  # пять кодов в ряд
             grid.addWidget(cell, i // 5, i % 5)
         box.addLayout(grid)
+        row = QHBoxLayout()
+        row.addWidget(button(LANG["btn_add_history"], lambda: self.apply(self.color)))
         self.history_button = button("", self.toggle_history)
-        box.addWidget(self.history_button)
-        box.addWidget(
-            button(LANG["btn_add_history"], lambda: self.apply(self.color))
-        )
+        row.addWidget(self.history_button)
+        box.addLayout(row)
         box.addStretch()
         row = self.bottom_row = QHBoxLayout()
         row.addWidget(button(LANG["btn_panel"], self.toggle_right))
@@ -561,7 +558,7 @@ class Main(QWidget):
         if self.winter:
             self.winter.wave_hello()
         if self.active_swatch is not None:  # меняется только редактируемый цвет
-            self.put_color(new_col)
+            self.fader.run(lambda: self.put_color(new_col))
             return
         self.start_wave(new_col, origin)
 
@@ -576,35 +573,7 @@ class Main(QWidget):
                 self.generate(self.mapFromGlobal(QCursor.pos()))
 
     def start_wave(self, color, origin=None):
-        if not PREFS["animations"]:
-            self.apply(color)
-            return
-        self.anim.stop()
-        self.wave = [self.color, color, origin or self.rect().center(), 0.0]
-        self.wave_pixmap = None
-        if not self.bg_lock.isChecked():  # новый фон рисуется один раз, волна его открывает
-            saved = self._display_bg_color
-            self._display_bg_color, self._bg_cache = tuple(color), None
-            self.wave_pixmap = self._get_bg_pixmap()
-            self._display_bg_color, self._bg_cache, self._bg_cache_key = saved, None, None
-        self.anim.start()
-
-    def wave_step(self, value):
-        if not self.wave:
-            return
-        start_col, target_col, _, _ = self.wave
-        self.wave[3] = value
-        self.big.color = mix(start_col, target_col, value)  # на ходу меняется только стикер
-        self.big.update()
-        self.update_background()
-
-    def wave_end(self):
-        _, target_col, _, _ = self.wave
-        self.wave = self.wave_pixmap = None
-        if not self.bg_lock.isChecked():  # фон уже открыт волной, повторно не перекрашиваем
-            self.bg_color_anim.stop()
-            self._display_bg_color, self._bg_cache = tuple(target_col), None
-        self.apply(target_col)
+        self.fader.run(lambda: self.apply(color))
 
     def set_base_color(self, color):
         """Меняет только основной цвет: палитры пересоздаются отдельной кнопкой."""
@@ -837,17 +806,11 @@ class Main(QWidget):
             self.locked[swatch.index] = self.ui_overrides[swatch.index] = tuple(swatch.color)
         self.update_ui_labels()
 
-    def fill_contrast(self):
-        ui = self.ui_palette()
-        self.toolbox.fg.setText(to_hex(ui[2]))
-        self.toolbox.bg.setText(to_hex(ui[1]))
-
     def open_tools(self):
         self.toolbox.setVisible(self.toolbox.isHidden())
         if self.toolbox.isVisible():
             self.toolbox.open_at(self.picker)
             self.raise_menu(self.toolbox)
-            self.fill_contrast()
             self.toolbox.sync()
 
 
@@ -977,6 +940,9 @@ class Main(QWidget):
 
     # ---------- палитры ----------
     def create_palette(self, color):
+        self.fader.run(lambda: self._create_palette(color))
+
+    def _create_palette(self, color):
         """Делает цвет основным и сразу обновляет все отображаемые палитры."""
         color = tuple(color)
         # Цвет из показанной гармонии не переставляет цвета внутри неё.
@@ -1135,6 +1101,9 @@ class Main(QWidget):
             self.apply_palette(palette)
 
     def apply_palette(self, palette):
+        self.fader.run(lambda: self._apply_palette(palette))
+
+    def _apply_palette(self, palette):
         custom, other = [], []
         for name, color in palette:
             kind, _, number = name.rpartition("_")
@@ -1235,7 +1204,7 @@ class Main(QWidget):
 
     def place_menus(self):
         """После изменения окна возвращает меню в допустимую зону."""
-        for menu in (self.picker, self.toolbox):
+        for menu in (self.picker, self.toolbox, self.history_menu):
             if menu and not menu.isHidden():
                 menu.fit()
                 menu.keep_reachable()
@@ -1292,6 +1261,7 @@ class Main(QWidget):
         self.picker.setBgColor(panel_rgb)
         if self.toolbox:
             self.toolbox.setBgColor(panel_rgb)
+            self.history_menu.setBgColor(panel_rgb)
 
         pal = self.palette()
         ink_q = QColor(*ink_rgb)
@@ -1339,6 +1309,7 @@ class Main(QWidget):
                 #hex[hexInvalid="true"] {{ border:2px solid #D83A4E; }}
                 QLineEdit, QDoubleSpinBox, QPushButton {{
                     background:{track}; border:0; border-radius:5px; padding:7px }}
+                QPushButton {{ border:1px solid transparent; padding:6px }}
                 QPushButton:hover {{ border:1px solid {muted} }}
                 QPushButton[primary="true"], QPushButton[chip="true"]:checked {{
                     background:{ink}; color:{panel}; font-weight:bold }}
@@ -1560,26 +1531,6 @@ class Main(QWidget):
         else:
             p.drawPixmap(0, 0, self._get_bg_pixmap())
 
-        if self.wave:
-            _, color, origin, t = self.wave
-            radius = math.hypot(self.width(), self.height()) * t
-            circle = QPainterPath()
-            circle.addEllipse(QPointF(origin), radius, radius)
-            if self.wave_pixmap is not None:
-                p.save()
-                p.setClipPath(circle)
-                p.drawPixmap(0, 0, self.wave_pixmap)
-                p.restore()
-            p.setRenderHint(QPainter.Antialiasing)
-            edge = QColor(*color)
-            edge.setAlpha(int(200 * (1.0 - t)))
-            if self.wave_pixmap is not None:  # мягкий гребень волны
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(edge, 18))
-            else:  # фон закреплён: просто тающий круг
-                p.setPen(Qt.NoPen)
-                p.setBrush(edge)
-            p.drawPath(circle)
 
     def editing_bg(self):
         return self.active_swatch is not None and self.active_swatch.kind == "bg"
@@ -1620,19 +1571,27 @@ class Main(QWidget):
                              round(home.height() + (side - home.height()) * t))
 
     def toggle_history(self):
-        self.history_open = not self.history_open
-        self.show_history()
+        menu = self.history_menu
+        if menu.isHidden():
+            if menu.user_pos is None:
+                menu.reset_to_default()
+            else:
+                menu.show()
+                menu.fit()
+                menu.keep_reachable(menu.user_pos)
+            self.raise_menu(menu)
+        else:
+            menu.hide()
 
     def show_history(self):
-        """Свёрнутая история показывает 20 цветов, развёрнутая все 30."""
-        shown = len(self.history) if self.history_open else min(20, len(self.history))
-        for i, cell in enumerate(self.cells):
-            cell.setVisible(i < shown)
-            if i < len(self.history):
-                cell.set(self.history[i])
-        self.history_button.setVisible(len(self.history) > 20)
-        self.history_button.setText(LANG["history_less"] if self.history_open
-                                    else LANG["history_more"].format(n=len(self.history)))
+        panel = self.history_menu.cells if self.history_menu else []
+        for cells in (self.cells, panel):
+            for i, cell in enumerate(cells):
+                cell.setVisible(i < len(self.history))
+                if i < len(self.history):
+                    cell.set(self.history[i])
+        self.history_button.setVisible(len(self.history) > 10)
+        self.history_button.setText(LANG["history_more"].format(n=len(self.history)))
 
     def paint_flow(self, target):
         size = (max(1, self.width() // 4), max(1, self.height() // 4))
@@ -1674,7 +1633,8 @@ class Main(QWidget):
     def update_background(self):
         """Перерисовывает только видимый фон: непрозрачные панели не трогаются."""
         region = QRegion(self.rect())
-        for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox):
+        for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox,
+                      self.history_menu):
             if panel is not None and not panel.isHidden():
                 region -= QRegion(panel.geometry().adjusted(6, 6, -6, -6))
         self.update(region)
@@ -1707,6 +1667,10 @@ class Main(QWidget):
     def eventFilter(self, obj, e):
         """Клавиши и контекстные действия ловим на уровне приложения."""
         if e.type() == QEvent.MouseButtonPress and e.button() == Qt.RightButton and self.toolbox:
+            if obj is self.history_button:
+                self.history_menu.reset_to_default()
+                self.raise_menu(self.history_menu)
+                return True
             if obj is self.picker_button:
                 self.picker.reset_to_default()
                 self.raise_menu(self.picker)
@@ -1731,6 +1695,7 @@ class Main(QWidget):
             self.setFocus()
             self.picker.hide()
             self.toolbox.hide()
+            self.history_menu.hide()
             self.escape()
         elif isinstance(focus, (QLineEdit, QDoubleSpinBox)):
             return False

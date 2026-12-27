@@ -90,7 +90,7 @@ class FloatingPanel(CardFrame):
         area = self.free_area()
         self.fit()
 
-        others = [m for m in (self.app.picker, self.app.toolbox)
+        others = [m for m in (self.app.picker, self.app.toolbox, self.app.history_menu)
                   if m is not self and m is not None and not m.isHidden()]
 
         # Сначала верхний левый угол, затем место справа от уже открытой панели,
