@@ -1,5 +1,6 @@
 {
   "animations": true,
   "extras": true,
-  "lang": "en_us"
+  "animate_bg": false,
+  "lang": "ru_ru"
 }

@@ -61,6 +61,7 @@ from scripts.widgets.toolbox import Toolbox
 from scripts.tools import NAMES, export, fix_contrast, load
 from scripts.widgets.studio import PreviewDialog
 from scripts.widgets.shadow import Shadow
+from scripts.settings import bg_animated
 from scripts.settings import DATA_DIR
 
 
@@ -128,7 +129,9 @@ class Main(QWidget):
         self.big = ColorSticker()
         self.big.installEventFilter(self)
         self.status = QLabel(alignment=Qt.AlignCenter)
-        middle.addWidget(self.big, alignment=Qt.AlignHCenter)
+        self.spot = QWidget()  # место стикера в центре; сам стикер свободно летает над окном
+        self.spot.setFixedSize(332, 332)
+        middle.addWidget(self.spot, alignment=Qt.AlignHCenter)
         middle.addWidget(self.status)
         middle.addStretch()
 
@@ -150,6 +153,12 @@ class Main(QWidget):
         layout.addLayout(middle, 1)
 
         self.right = card(self, 430)
+        self.dock, self._dock_goal = 0.0, 0.0  # 0: в центре, 1: отложен в угол
+        self.dock_anim = QVariantAnimation(self, duration=300, easingCurve=QEasingCurve.InOutCubic)
+        self.dock_anim.valueChanged.connect(self.set_dock)
+        self.dock_anim.finished.connect(self.dock_finished)
+        self.big.setParent(self)
+        self.big.lower()
         self.build_right(QVBoxLayout(self.right))
         layout.addWidget(self.right)
 
@@ -167,6 +176,8 @@ class Main(QWidget):
         self.toolbox = Toolbox(self)
         for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox):
             Shadow(panel)
+        self.spot.installEventFilter(self)
+        self.picked_card.installEventFilter(self)
 
         # Контекстные действия на кнопках меню обрабатываются через ПКМ;
         # обычный ЛКМ остаётся стандартным одиночным нажатием QPushButton.
@@ -319,12 +330,15 @@ class Main(QWidget):
         box.addWidget(QLabel(LANG["history_label"]))
         grid = QGridLayout()
         grid.setSpacing(4)
-        self.cells = [Swatch(self, 32) for _ in range(10)]
+        self.history_open = False
+        self.cells = [Swatch(self, 32) for _ in range(30)]
         for i, cell in enumerate(self.cells):
             cell.kind, cell.index = "history", i
             cell.font_px = 10  # пять кодов в ряд
             grid.addWidget(cell, i // 5, i % 5)
         box.addLayout(grid)
+        self.history_button = button("", self.toggle_history)
+        box.addWidget(self.history_button)
         box.addWidget(
             button(LANG["btn_add_history"], lambda: self.apply(self.color))
         )
@@ -436,7 +450,7 @@ class Main(QWidget):
     def update_target_indicator(self):
         """Плавно показывает перелив только пока фон выбран для редактирования."""
         flowing = self.active_swatch is not None and self.active_swatch.kind == "bg"
-        if not PREFS["animations"]:
+        if not bg_animated():
             self.bg_restore_timer.stop()
             self.flow.stop()
             self.flow_anim.stop()
@@ -454,7 +468,7 @@ class Main(QWidget):
 
         self.update()
         self.editing_target.setText(self.active_target_text())
-        self.big.setLifted(self.active_swatch is None or self.active_swatch.kind == "bg")
+        self.sync_sticker()
         for item in self.findChildren(Swatch):
             item.sync_active_state()
         self.picker.sync()
@@ -464,11 +478,11 @@ class Main(QWidget):
     def _fade_bg_flow(self, target, duration):
         if target > 0 or self.flow_opacity > 0.001:
             self.flow.start()
-        if (PREFS["animations"] and self.flow_anim.state() == QVariantAnimation.Running
+        if (bg_animated() and self.flow_anim.state() == QVariantAnimation.Running
                 and self.flow_anim.endValue() == float(target)):
             return  # повторное обновление не перезапускает плавный переход
         self.flow_anim.stop()
-        if not PREFS["animations"]:
+        if not bg_animated():
             self.flow_opacity = float(target)
             if target <= 0:
                 self.flow.stop()
@@ -496,7 +510,7 @@ class Main(QWidget):
     def animate_bg_surface(self, target):
         """Анимирует именно цвет основы фонового изображения."""
         target = tuple(target)
-        if not PREFS["animations"]:
+        if not bg_animated():
             self.bg_color_anim.stop()
             self._display_bg_color = target
             self._bg_cache = None
@@ -519,13 +533,13 @@ class Main(QWidget):
         """Убирает перелив на время редактирования и возвращает через 2 секунды."""
         target = tuple(self.bg_color or self.color)
         self.animate_bg_surface(target)
-        if not PREFS["animations"]:
+        if not bg_animated():
             return
         self.bg_restore_timer.start(2000)
         self._fade_bg_flow(0.0, 260)
 
     def _restore_bg_flow(self):
-        if (PREFS["animations"] and self.active_swatch
+        if (bg_animated() and self.active_swatch
                 and self.active_swatch.kind == "bg"):
             self._fade_bg_flow(1.0, 1050)
 
@@ -611,7 +625,7 @@ class Main(QWidget):
         self._display_bg_color = tuple(self.bg_color or self.color)
         self._bg_cache = None
         self._bg_cache_key = None
-        self.history = [color] + [c for c in self.history if c != color][:9]
+        self.history = [color] + [c for c in self.history if c != color][:29]
         self.refresh(force_qss=True)
 
     def update_hex_counter(self, text=None):
@@ -981,7 +995,7 @@ class Main(QWidget):
             self.custom_start = list(shifted)
 
         self.set_base_color(color)  # незакреплённый фон следует за цветом
-        self.history = [color] + [c for c in self.history if c != color][:9]
+        self.history = [color] + [c for c in self.history if c != color][:29]
         self.seed = color
         self.reset_overrides()
         if keep:
@@ -1130,7 +1144,7 @@ class Main(QWidget):
         if custom:
             self.custom, self.custom_start = custom[:8], custom[:8]
             self.harmony.group.button(7).setChecked(True)
-        self.history = (other + [c for c in self.history if c not in other])[:10]
+        self.history = (other + [c for c in self.history if c not in other])[:30]
         self.ui_colors, self.active_swatch, self.selected = None, None, self.color
         self.refresh(force_qss=True)
 
@@ -1159,6 +1173,14 @@ class Main(QWidget):
                 self.winter.timer.start()
             else:
                 self.winter.timer.stop()
+        if not bg_animated():
+            self.bg_restore_timer.stop()
+            self.flow.stop()
+            self.flow_anim.stop()
+            self.flow_opacity = 0.0
+        if not PREFS["animations"]:
+            self.dock_anim.stop()
+            self.set_dock(self._dock_goal)
         self.spread.valueChanged.emit(self.spread.value())  # подпись на новом языке
         self.update_hex_counter()
         self.refresh(force_qss=True)
@@ -1328,10 +1350,7 @@ class Main(QWidget):
         self.big.setColor(self.color)
         tone = "#000" if luminance(self.color) > 0.18 else "#fff"
         self.status.setStyleSheet(f"font-size:14px;color:{tone}")
-        for i, cell in enumerate(self.cells):
-            cell.setVisible(i < len(self.history))
-            if i < len(self.history):
-                cell.set(self.history[i])
+        self.show_history()
         if editor:
             self.sync_editor()
         else:
@@ -1541,6 +1560,59 @@ class Main(QWidget):
             p.setBrush(wave_color)
             p.drawEllipse(QPointF(origin), radius, radius)
 
+    def editing_bg(self):
+        return self.active_swatch is not None and self.active_swatch.kind == "bg"
+
+    def sync_sticker(self):
+        """Выбран фон: стикер снимается в угол. Иначе возвращается и приклеивается."""
+        goal = 1.0 if self.editing_bg() else 0.0
+        if goal != self._dock_goal:
+            self._dock_goal = goal
+            self.big.setLifted(True)  # летит всегда отклеенным
+            self.dock_anim.stop()
+            if PREFS["animations"]:
+                self.dock_anim.setStartValue(self.dock)
+                self.dock_anim.setEndValue(goal)
+                self.dock_anim.start()
+                return
+            self.set_dock(goal)
+        if self.dock_anim.state() != QVariantAnimation.Running:
+            self.dock_finished()
+
+    def set_dock(self, value):
+        self.dock = float(value)
+        self.move_sticker()
+
+    def dock_finished(self):
+        # на месте основной цвет остаётся приподнятым, при другом цвете стикер приклеен
+        self.big.setLifted(self.editing_bg() or self.active_swatch is None)
+
+    def move_sticker(self):
+        home = self.spot.geometry()
+        side = round(home.width() / 1.5)
+        x = self.left.geometry().right() + 13
+        y = self.picked_card.y() - 8 - side  # не ниже нижней плашки
+        t = self.dock
+        self.big.setGeometry(round(home.x() + (x - home.x()) * t),
+                             round(home.y() + (y - home.y()) * t),
+                             round(home.width() + (side - home.width()) * t),
+                             round(home.height() + (side - home.height()) * t))
+
+    def toggle_history(self):
+        self.history_open = not self.history_open
+        self.show_history()
+
+    def show_history(self):
+        """Свёрнутая история показывает 20 цветов, развёрнутая все 30."""
+        shown = len(self.history) if self.history_open else min(20, len(self.history))
+        for i, cell in enumerate(self.cells):
+            cell.setVisible(i < shown)
+            if i < len(self.history):
+                cell.set(self.history[i])
+        self.history_button.setVisible(len(self.history) > 20)
+        self.history_button.setText(LANG["history_less"] if self.history_open
+                                    else LANG["history_more"].format(n=len(self.history)))
+
     def paint_flow(self, target):
         size = (max(1, self.width() // 4), max(1, self.height() // 4))
         if self._flow_image is None or (self._flow_image.width(), self._flow_image.height()) != size:
@@ -1553,7 +1625,7 @@ class Main(QWidget):
         p.drawPixmap(0, 0, self._flow_base)
         p.scale(size[0] / self.width(), size[1] / self.height())
         """Переливающиеся оттенки: видно, что редактируется фон."""
-        t = time.monotonic() if PREFS["animations"] else 0.0
+        t = time.monotonic() if bg_animated() else 0.0
         base = tuple(self._display_bg_color)
         tones = (mix(base, (255, 255, 255), 0.55), mix(base, (0, 0, 0), 0.45))
         hue, sat, val, _ = QColor(*base).getHsv()
@@ -1622,6 +1694,9 @@ class Main(QWidget):
                 self.toolbox.reset_to_default()
                 self.raise_menu(self.toolbox)
                 return True
+        if (e.type() in (QEvent.Move, QEvent.Resize) and self.toolbox
+                and obj in (self.spot, self.picked_card)):
+            self.move_sticker()
         if obj is self.big and e.type() == QEvent.MouseButtonPress:
             self.select(self.color)
             return True
