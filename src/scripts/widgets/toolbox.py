@@ -1,11 +1,10 @@
-"""Окно инструментов: контраст, зрение, экспорт, избранное, Minecraft."""
+"""Окно инструментов: зрение, экспорт, избранное, Minecraft."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QTabWidget, QVBoxLayout, QWidget)
 
 from scripts import tools
-from scripts.color_math import contrast, luminance, rgb_of, to_hex
+from scripts.color_math import luminance, to_hex
 from scripts.settings import LANG
 from scripts.widgets.controls import Segmented, button
 from scripts.widgets.floating import FloatingPanel
@@ -32,7 +31,6 @@ class Toolbox(FloatingPanel):
         super().__init__(app, LANG["tools_title"], "help_tools", app.open_tools, 420, 500)
         self.tabs = QTabWidget()
         self.content.addWidget(self.tabs)
-        self.build_contrast()
         self.build_vision()
         self.build_files()
 
@@ -46,54 +44,10 @@ class Toolbox(FloatingPanel):
                 widget.setStyleSheet(f"QPushButton {{ background:{to_hex(seen)} }}")
                 widget.setToolTip(to_hex(seen))
 
-    def take_selected(self, field):
-        field.setText(to_hex(tuple(self.app.selected)))
-
     def page(self, key):
         widget = QWidget(objectName="page")
         self.tabs.addTab(widget, LANG[key])
         return QVBoxLayout(widget)
-
-    # ---------- контраст ----------
-    def build_contrast(self):
-        box = self.page("tab_contrast")
-        ui = self.app.ui_palette()
-        self.fg, self.bg = QLineEdit(to_hex(ui[2])), QLineEdit(to_hex(ui[1]))
-        for key, field in (("contrast_text", self.fg), ("contrast_back", self.bg)):
-            box.addWidget(QLabel(LANG[key]))
-            row = QHBoxLayout()
-            row.addWidget(field)
-            row.addWidget(button(LANG["from_selected"],
-                                 lambda f=field: self.take_selected(f)))
-            box.addLayout(row)
-            field.textChanged.connect(lambda _: self.check())
-        self.sample = QLabel(LANG["contrast_sample"], alignment=Qt.AlignCenter)
-        self.sample.setMinimumHeight(90)
-        self.result = QLabel(alignment=Qt.AlignCenter)
-        box.addWidget(self.sample)
-        box.addWidget(self.result)
-        box.addWidget(button(LANG["contrast_apply"], self.apply_fg))
-        box.addStretch()
-        self.check()
-
-    def pair(self):
-        a, b = QColor(self.fg.text()), QColor(self.bg.text())
-        return (rgb_of(a), rgb_of(b)) if a.isValid() and b.isValid() else None
-
-    def check(self):
-        pair = self.pair()
-        if not pair:
-            return
-        ratio = contrast(*pair)
-        self.sample.setStyleSheet(f"color:{to_hex(pair[0])};background:{to_hex(pair[1])};"
-                                  "font-size:20px;border-radius:5px")
-        marks = "   ".join(f"{name} {'✓' if ratio >= need else '✗'}"
-                           for name, need in (("AA", 4.5), ("AAA", 7)))
-        self.result.setText(f"{ratio:.2f}:1    {marks}")
-
-    def apply_fg(self):
-        if self.pair():
-            self.app.put_color(self.pair()[0])
 
     # ---------- дальтонизм ----------
     def build_vision(self):
@@ -108,7 +62,14 @@ class Toolbox(FloatingPanel):
                 row.addWidget(widget)
             box.addLayout(row)
             self.vision.append((matrix, chips))
+        box.addWidget(button(LANG["export_vision"], self.export_vision, True))
         box.addStretch()
+
+    def export_vision(self):
+        palette = [(f"{name}_{role}", tools.simulate(color, matrix))
+                   for name, matrix in tools.VISION.items()
+                   for role, color in self.app.palette_list()]
+        self.app.export_flow(palette, self)
 
     # ---------- экспорт и избранное ----------
     def build_files(self):

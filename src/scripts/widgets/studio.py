@@ -18,7 +18,7 @@ class PreviewDialog(QDialog):
             ink = "#000" if luminance(color) > .18 else "#fff"
             chip.setStyleSheet(f"background:{to_hex(color)};color:{ink};border-radius:5px")
             chip.setMinimumSize(108, 54)
-            grid.addWidget(chip, i // 5, i % 5)
+            grid.addWidget(chip, i // 7, i % 7)
         box.addLayout(grid)
         row = QHBoxLayout()
         row.addWidget(button(LANG["btn_cancel"], self.reject))
