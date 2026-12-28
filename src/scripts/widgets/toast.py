@@ -3,7 +3,6 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAn
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from scripts.motion import busy
 from scripts.settings import PREFS
 
 
@@ -52,7 +51,6 @@ class Toast(QWidget):
             self.step(goal)
             self.done()
             return
-        busy(0.2)
         self.anim.setStartValue(self.t)
         self.anim.setEndValue(goal)
         self.anim.start()

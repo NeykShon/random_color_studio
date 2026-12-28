@@ -3,7 +3,6 @@ from PySide6.QtCore import QEasingCurve, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
-from scripts.motion import busy
 from scripts.settings import PREFS
 
 
@@ -51,7 +50,6 @@ class Fader(QWidget):
         if shown:
             toast.show()
             toast.raise_()
-        busy(0.4)
         self.anim.start()
 
     def step(self, value):
