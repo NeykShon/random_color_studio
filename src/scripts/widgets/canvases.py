@@ -402,8 +402,8 @@ class ColorSticker(QLabel):
         self._lift = 1.0
         self._anim = QVariantAnimation(
             self,
-            duration=220,
-            easingCurve=QEasingCurve.OutCubic,
+            duration=340,
+            easingCurve=QEasingCurve.InOutSine,
         )
         self._anim.valueChanged.connect(self._set_lift_value)
         self.resize(332, 332)  # размер задаёт окно: в углу стикер меньше
@@ -434,17 +434,17 @@ class ColorSticker(QLabel):
     def paintEvent(self, _):
         """Стикер рисуется в картинку один раз, при движении она только копируется."""
         ratio = self.devicePixelRatioF()
-        key = (tuple(self.color), round(self._lift * 24), LANG["sticker_subtitle"], ratio)
+        key = (tuple(self.color), round(self._lift * 60), LANG["sticker_subtitle"], ratio)
         pix = self._cache.get(key)
         if pix is None:
-            if len(self._cache) > 40:
+            if len(self._cache) > 64:
                 self._cache.clear()
             pix = QPixmap(int(332 * ratio), int(332 * ratio))
             pix.setDevicePixelRatio(ratio)
             pix.fill(Qt.transparent)
             painter = QPainter(pix)
             painter.setRenderHint(QPainter.Antialiasing)
-            self._draw(painter, key[1] / 24)
+            self._draw(painter, key[1] / 60)
             painter.end()
             self._cache[key] = pix
         p = QPainter(self)
