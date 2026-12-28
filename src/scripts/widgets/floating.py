@@ -2,6 +2,7 @@
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from scripts.widgets.appear import roll
 from scripts.widgets.controls import CardFrame, header, small_button
 
 HEADER = 48   # высота свёрнутого меню
@@ -20,7 +21,7 @@ class FloatingPanel(CardFrame):
         self.title_label = row.itemAt(0).widget()
         self.title_label.installEventFilter(self)
         self.title_label.setCursor(Qt.SizeAllCursor)
-        self.fold = small_button("–", self.toggle_fold)
+        self.fold = small_button("–", lambda: roll(self, self.toggle_fold))
         row.insertWidget(row.count() - 1, self.fold)
         outer.addLayout(row)
         self.body = QWidget(objectName="page")

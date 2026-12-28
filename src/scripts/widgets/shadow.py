@@ -15,6 +15,7 @@ class Shadow(QWidget):
         self.target, self._cache = target, None
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         target.installEventFilter(self)
+        target.shadow = self
         self.follow()
 
     def follow(self):

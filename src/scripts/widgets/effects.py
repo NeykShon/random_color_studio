@@ -1,10 +1,10 @@
-"""Стартовая заставка и пасхалка с мыльными пузырями."""
+"""Пасхалка с мыльными пузырями."""
 import math
 import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF, QRadialGradient, QRegion
+from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient, QRegion
 from PySide6.QtWidgets import QWidget
 
 

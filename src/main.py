@@ -65,6 +65,7 @@ from scripts.widgets.studio import PreviewDialog
 from scripts.widgets.shadow import Shadow
 from scripts.widgets.appear import DialogFader
 from scripts.widgets.effects import Bubbles
+from scripts.widgets.toast import Toast
 from PySide6.QtCore import QRect
 from scripts.widgets.keys import IconButton, KeyButton
 from scripts.settings import FIRST_RUN
@@ -153,7 +154,10 @@ class Main(QWidget):
             button(LANG["btn_apply"], lambda: self.create_palette(self.selected), True),
         ):
             row.addWidget(widget)
-        middle.addWidget(self.picked_card, alignment=Qt.AlignHCenter)
+        self.bar_spot = QWidget()
+        self.bar_spot.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.bar_spot.setFixedSize(self.picked_card.sizeHint())
+        middle.addWidget(self.bar_spot, alignment=Qt.AlignHCenter)
         layout.addLayout(middle, 1)
 
         self.right = card(self, 430)
@@ -184,7 +188,8 @@ class Main(QWidget):
                       self.history_menu):
             Shadow(panel)
         self.spot.installEventFilter(self)
-        self.picked_card.installEventFilter(self)
+        self.bar_spot.installEventFilter(self)
+        self.toaster = Toast(self)
 
         # Контекстные действия на кнопках меню обрабатываются через ПКМ;
         # обычный ЛКМ остаётся стандартным одиночным нажатием QPushButton.
@@ -207,7 +212,7 @@ class Main(QWidget):
         self.bg_restore_timer.timeout.connect(self._restore_bg_flow)
         for b in self.left.findChildren(KeyButton):
             b.spread = b.key in ("P", "T", "I", "E")
-        self.sticker_from, self.sticker_t = None, 1.0
+        self.sticker_from, self.sticker_t, self.bar_from = None, 1.0, None
         self.sticker_anim = QVariantAnimation(self, duration=260, startValue=0.0, endValue=1.0,
                                               easingCurve=QEasingCurve.InOutCubic)
         self.sticker_anim.valueChanged.connect(self.slide_sticker)
@@ -351,7 +356,7 @@ class Main(QWidget):
             grid.addWidget(cell, i // 5, i % 5)
         box.addLayout(grid)
         row = QHBoxLayout()
-        row.addWidget(KeyButton(LANG["btn_add_history"], "S", lambda: self.apply(self.color)))
+        row.addWidget(KeyButton(LANG["btn_add_history"], "S", self.save_to_history))
         self.history_button = button("", self.toggle_history)
         row.addWidget(self.history_button)
         box.addLayout(row)
@@ -624,6 +629,23 @@ class Main(QWidget):
             self.hex_blink_timer.stop()
             self._hex_invalid_text = None
             self.set_hex_red(False)
+        if self.hex.text().lower() == "bubble":
+            QTimer.singleShot(0, self.launch_bubbles)
+
+    def launch_bubbles(self):
+        """Секретное слово: пузыри, а в поле возвращается текущий цвет."""
+        if self.hex.text().lower() != "bubble":
+            return
+        self.hex_blink_timer.stop()
+        self._hex_invalid_text = None
+        self.set_hex_red(False)
+        self.hex.clearFocus()
+        self.setFocus()
+        self.refresh()
+        if PREFS["extras"] and PREFS["animations"]:
+            Bubbles(self)
+            if self.winter:
+                self.winter.raise_()
 
     @staticmethod
     def normalize_hex_text(text):
@@ -676,7 +698,6 @@ class Main(QWidget):
     def enter_hex(self):
         text = self.normalize_hex_text(self.hex.text())
         if text is None or self.wave:
-            self.toast(LANG["toast_invalid_hex"])
             if text is None:
                 self.show_invalid_hex()
             return
@@ -692,8 +713,6 @@ class Main(QWidget):
         # Применяем RGB напрямую к выбранному объекту: не прогоняем HEX через
         # округление каналов редактора RGB/HSV/LCH.
         self.put_color(rgb_of(color))
-        if text == "BB1E00" and PREFS["extras"] and PREFS["animations"]:
-            Bubbles(self)
 
     def set_active_color(self, color):
         for (name, bar, spin), value in zip(
@@ -782,9 +801,7 @@ class Main(QWidget):
         self.picker.hide()
         dialog = ImageDialog(self)
         dialog.show()
-        if image is None:
-            dialog.open_file()
-        else:
+        if image is not None:
             dialog.view.set_image(image)
             dialog.extract()
         dialog.exec()
@@ -883,9 +900,15 @@ class Main(QWidget):
                 self.save_state()
             self.last_state = now
 
+    def save_to_history(self):
+        self.apply(self.color)
+        self.toast(LANG["toast_saved"])
+
     def step_history(self, source, target):
+        undo = source is self.undo_stack
         self.record()
         if not source:
+            self.toast(LANG["nothing_undo" if undo else "nothing_redo"])
             return
         target.append(self.last_state)
         color, history, ui, harmony, shades, seed, bg, custom, anchor = self.last_state = source.pop()
@@ -898,6 +921,7 @@ class Main(QWidget):
         self.seed, self.bg_color, self.custom = seed, bg, list(custom)
         self.harmony_anchor = anchor
         self.refresh(force_qss=True)
+        self.toast(LANG["toast_undo" if undo else "toast_redo"])
 
     def save_state(self):
         data = {"color": self.color, "history": self.history, "ui": self.ui_overrides,
@@ -947,6 +971,7 @@ class Main(QWidget):
     # ---------- палитры ----------
     def create_palette(self, color):
         self.fader.run(lambda: self._create_palette(color))
+        self.toast(LANG["toast_applied"])
 
     def _create_palette(self, color):
         """Делает цвет основным и сразу обновляет все отображаемые палитры."""
@@ -1220,8 +1245,7 @@ class Main(QWidget):
         self.toast(LANG["toast_copied"].format(text=text))
 
     def toast(self, text):
-        self.status.setText(text)
-        QTimer.singleShot(2000, lambda: self.status.setText(""))
+        self.toaster.show_message(text)
 
     def about(self):
         box = QMessageBox(self)
@@ -1240,6 +1264,7 @@ class Main(QWidget):
     def toggle_right(self):
         if PREFS["animations"]:  # раскладка сдвинет место стикера: он доедет сам
             self.sticker_from, self.sticker_t = self.big.geometry(), 0.0
+            self.bar_from = self.picked_card.geometry()
             self.sticker_anim.stop()
             self.sticker_anim.start()
         self.right.setVisible(self.right.isHidden())
@@ -1304,6 +1329,7 @@ class Main(QWidget):
         )
         if force_qss or theme_key != self._last_qss_theme:
             self._last_qss_theme = theme_key
+            self.qss_colors = (tuple(panel_rgb), tuple(ink_rgb))
             panel, ink, muted, track = map(to_hex, (panel_rgb, ink_rgb, muted_rgb, track_rgb))
             self.setStyleSheet(
                 f"""
@@ -1580,7 +1606,17 @@ class Main(QWidget):
         home = self.spot.geometry()
         side = round(home.width() / 1.5)
         x = self.left.geometry().right() + 13
-        y = self.picked_card.y() - 8 - side  # не ниже нижней плашки
+        hint = self.picked_card.sizeHint()
+        if self.bar_spot.size() != hint:
+            self.bar_spot.setFixedSize(hint)
+        bar = self.bar_spot.geometry()
+        if self.bar_from is not None and self.sticker_t < 1.0:
+            was, k = self.bar_from, self.sticker_t
+            bar = QRect(round(was.x() + (bar.x() - was.x()) * k), bar.y(), bar.width(), bar.height())
+        self.picked_card.setGeometry(bar)
+        if getattr(self, "toaster", None):
+            self.toaster.place()
+        y = self.bar_spot.y() - 8 - side  # не ниже нижней плашки
         t = self.dock
         goal = QRect(round(home.x() + (x - home.x()) * t),
                              round(home.y() + (y - home.y()) * t),
@@ -1704,7 +1740,7 @@ class Main(QWidget):
                 self.raise_menu(self.toolbox)
                 return True
         if (e.type() in (QEvent.Move, QEvent.Resize) and self.toolbox
-                and obj in (self.spot, self.picked_card)):
+                and obj in (self.spot, self.bar_spot)):
             self.move_sticker()
         if obj is self.big and e.type() == QEvent.MouseButtonPress:
             self.select(self.color)
@@ -1729,9 +1765,12 @@ class Main(QWidget):
         elif key == Qt.Key_C or native == 67:
             self.copy(to_hex(self.color))
         elif key == Qt.Key_S or native == 83:
-            self.apply(self.color)
+            self.save_to_history()
         elif e.modifiers() & Qt.ControlModifier and (key == Qt.Key_Z or native == 90):
-            self.step_history(self.undo_stack, self.redo_stack)
+            if e.modifiers() & Qt.ShiftModifier:  # Ctrl+Shift+Z возвращает отменённое
+                self.step_history(self.redo_stack, self.undo_stack)
+            else:
+                self.step_history(self.undo_stack, self.redo_stack)
         elif e.modifiers() & Qt.ControlModifier and (key == Qt.Key_Y or native == 89):
             self.step_history(self.redo_stack, self.undo_stack)
         elif e.modifiers() & Qt.ControlModifier and (key == Qt.Key_V or native == 86):
