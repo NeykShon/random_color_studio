@@ -3,6 +3,7 @@ from PySide6.QtCore import QEasingCurve, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
+from scripts.motion import busy
 from scripts.settings import PREFS
 
 
@@ -28,10 +29,15 @@ class Fader(QWidget):
         winter = app.winter if app.winter and app.winter.isVisible() else None
         if winter:
             winter.hide()  # снег не должен застыть на снимках
+        toast = app.toaster
+        shown = toast.isVisible()
+        toast.hide()  # иначе старое сообщение застынет на снимке и задвоится
         old = app.grab()  # вместе с незаконченным переходом, чтобы не было скачка
         self.anim.stop()
         self.hide()
         change()
+        shown = shown or toast.isVisible()
+        toast.hide()
         app.bg_color_anim.stop()
         app._display_bg_color = tuple(app.bg_color or app.color)
         app._bg_cache = None
@@ -42,6 +48,10 @@ class Fader(QWidget):
         if winter:
             winter.show()
             winter.raise_()
+        if shown:
+            toast.show()
+            toast.raise_()
+        busy(0.4)
         self.anim.start()
 
     def step(self, value):

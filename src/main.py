@@ -66,6 +66,7 @@ from scripts.widgets.shadow import Shadow
 from scripts.widgets.appear import DialogFader
 from scripts.widgets.effects import Bubbles
 from scripts.widgets.toast import Toast
+from scripts.motion import busy, is_busy
 from PySide6.QtCore import QRect
 from scripts.widgets.keys import IconButton, KeyButton
 from scripts.settings import FIRST_RUN
@@ -763,7 +764,7 @@ class Main(QWidget):
         swatch = self.active_swatch
         if swatch.kind == "history":
             self.selected = tuple(swatch.color)
-            self.toast(LANG["history_readonly"])
+            self.toast(LANG["history_readonly"], "lock")
             self.refresh()
             return
         self.selected = color
@@ -847,7 +848,8 @@ class Main(QWidget):
             self.selected = colors[self.active_swatch.index]
         self.refresh()
         level = "AAA" if target >= 7 else "AA"
-        self.toast(LANG["ui_fixed" if passed else "ui_locked"].format(level=level))
+        self.toast(LANG["ui_fixed" if passed else "ui_locked"].format(level=level),
+                   "check" if passed else "warn")
 
     def load_favorite(self, item):
         colors = [tuple(c) for c in item["colors"]]
@@ -902,13 +904,13 @@ class Main(QWidget):
 
     def save_to_history(self):
         self.apply(self.color)
-        self.toast(LANG["toast_saved"])
+        self.toast(LANG["toast_saved"], "save")
 
     def step_history(self, source, target):
         undo = source is self.undo_stack
         self.record()
         if not source:
-            self.toast(LANG["nothing_undo" if undo else "nothing_redo"])
+            self.toast(LANG["nothing_undo" if undo else "nothing_redo"], "info")
             return
         target.append(self.last_state)
         color, history, ui, harmony, shades, seed, bg, custom, anchor = self.last_state = source.pop()
@@ -921,7 +923,7 @@ class Main(QWidget):
         self.seed, self.bg_color, self.custom = seed, bg, list(custom)
         self.harmony_anchor = anchor
         self.refresh(force_qss=True)
-        self.toast(LANG["toast_undo" if undo else "toast_redo"])
+        self.toast(LANG["toast_undo" if undo else "toast_redo"], "undo" if undo else "redo")
 
     def save_state(self):
         data = {"color": self.color, "history": self.history, "ui": self.ui_overrides,
@@ -1113,9 +1115,9 @@ class Main(QWidget):
         if path:
             try:
                 export(path, palette)
-                self.toast(LANG["exported"])
+                self.toast(LANG["exported"], "export")
             except OSError:
-                self.toast(LANG["export_error"])
+                self.toast(LANG["export_error"], "warn")
 
     def import_flow(self):
         path, _ = QFileDialog.getOpenFileName(self, LANG["import"], "",
@@ -1127,7 +1129,7 @@ class Main(QWidget):
         except (OSError, ValueError, AttributeError):
             palette = []
         if not palette:
-            self.toast(LANG["import_error"])
+            self.toast(LANG["import_error"], "warn")
         elif PreviewDialog(self, palette, LANG["import"]).exec():
             self.apply_palette(palette)
 
@@ -1242,10 +1244,10 @@ class Main(QWidget):
 
     def copy(self, text):
         QApplication.clipboard().setText(text)
-        self.toast(LANG["toast_copied"].format(text=text))
+        self.toast(LANG["toast_copied"].format(text=text), "copy")
 
-    def toast(self, text):
-        self.toaster.show_message(text)
+    def toast(self, text, icon="check"):
+        self.toaster.show_message(text, icon)
 
     def about(self):
         box = QMessageBox(self)
@@ -1266,6 +1268,7 @@ class Main(QWidget):
             self.sticker_from, self.sticker_t = self.big.geometry(), 0.0
             self.bar_from = self.picked_card.geometry()
             self.sticker_anim.stop()
+            busy(0.3)
             self.sticker_anim.start()
         self.right.setVisible(self.right.isHidden())
         if self.winter:
@@ -1330,6 +1333,7 @@ class Main(QWidget):
         if force_qss or theme_key != self._last_qss_theme:
             self._last_qss_theme = theme_key
             self.qss_colors = (tuple(panel_rgb), tuple(ink_rgb))
+            self.qss_track = tuple(track_rgb)
             panel, ink, muted, track = map(to_hex, (panel_rgb, ink_rgb, muted_rgb, track_rgb))
             self.setStyleSheet(
                 f"""
@@ -1588,6 +1592,7 @@ class Main(QWidget):
             if PREFS["animations"]:
                 self.dock_anim.setStartValue(self.dock)
                 self.dock_anim.setEndValue(goal)
+                busy(0.35)
                 self.dock_anim.start()
                 return
             self.set_dock(goal)
@@ -1692,6 +1697,8 @@ class Main(QWidget):
 
     def update_background(self):
         """Перерисовывает только видимый фон: непрозрачные панели не трогаются."""
+        if is_busy():
+            return  # кадр отдаётся анимации интерфейса
         region = QRegion(self.rect())
         for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox,
                       self.history_menu):
