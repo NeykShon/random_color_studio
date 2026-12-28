@@ -1,7 +1,6 @@
 import math
 import random
 import time
-from scripts.motion import is_busy
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -228,7 +227,7 @@ class WinterOverlay(QWidget):
         return QRect(int(flake[0]) - half, int(flake[1]) - half, half * 2, half * 2)
 
     def _tick(self):
-        if not self.isVisible() or is_busy():
+        if not self.isVisible():
             return
         now = time.monotonic()
         k = min(3.0, (now - self._last) / 0.033)  # скорость не зависит от частоты кадров

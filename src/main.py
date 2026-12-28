@@ -66,7 +66,6 @@ from scripts.widgets.shadow import Shadow
 from scripts.widgets.appear import DialogFader
 from scripts.widgets.effects import Bubbles
 from scripts.widgets.toast import Toast
-from scripts.motion import busy, is_busy
 from PySide6.QtCore import QRect
 from scripts.widgets.keys import IconButton, KeyButton
 from scripts.settings import FIRST_RUN
@@ -107,6 +106,7 @@ class Main(QWidget):
         self._bg_cache = None
         self._bg_cache_key = None
         self._flow_image = self._flow_base = self._flow_base_key = None
+        self.flow_time = 0.0
         self._last_qss_theme = None
 
         self.hold = QTimer(self, singleShot=True, interval=CONFIG["hold_ms"])
@@ -1268,7 +1268,6 @@ class Main(QWidget):
             self.sticker_from, self.sticker_t = self.big.geometry(), 0.0
             self.bar_from = self.picked_card.geometry()
             self.sticker_anim.stop()
-            busy(0.3)
             self.sticker_anim.start()
         self.right.setVisible(self.right.isHidden())
         if self.winter:
@@ -1592,7 +1591,6 @@ class Main(QWidget):
             if PREFS["animations"]:
                 self.dock_anim.setStartValue(self.dock)
                 self.dock_anim.setEndValue(goal)
-                busy(0.35)
                 self.dock_anim.start()
                 return
             self.set_dock(goal)
@@ -1632,7 +1630,10 @@ class Main(QWidget):
             goal = QRect(*(round(p + (q - p) * k) for p, q in zip(
                 (was.x(), was.y(), was.width(), was.height()),
                 (goal.x(), goal.y(), goal.width(), goal.height()))))
+        old = self.big.geometry()
         self.big.setGeometry(goal)
+        if old != goal:  # с запасом: при масштабе Windows по краям оставались следы
+            self.update(old.united(goal).adjusted(-4, -4, 4, 4))
 
 
     def toggle_history(self):
@@ -1670,7 +1671,7 @@ class Main(QWidget):
         p.drawPixmap(0, 0, self._flow_base)
         p.scale(size[0] / self.width(), size[1] / self.height())
         """Переливающиеся оттенки: видно, что редактируется фон."""
-        t = time.monotonic() if bg_animated() else 0.0
+        t = self.flow_time if bg_animated() else 0.0
         base = tuple(self._display_bg_color)
         tones = (mix(base, (255, 255, 255), 0.55), mix(base, (0, 0, 0), 0.45))
         hue, sat, val, _ = QColor(*base).getHsv()
@@ -1697,8 +1698,7 @@ class Main(QWidget):
 
     def update_background(self):
         """Перерисовывает только видимый фон: непрозрачные панели не трогаются."""
-        if is_busy():
-            return  # кадр отдаётся анимации интерфейса
+        self.flow_time = time.monotonic()
         region = QRegion(self.rect())
         for panel in (self.left, self.right, self.picked_card, self.picker, self.toolbox,
                       self.history_menu):
