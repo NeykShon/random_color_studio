@@ -3,6 +3,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, Qt, QTimer, QV
 from PySide6.QtGui import QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QDialog, QWidget
 
+from scripts.motion import busy
 from scripts.settings import PREFS
 
 
@@ -23,6 +24,7 @@ class Ghost(QWidget):
         winter = getattr(panel.window(), "winter", None)
         if winter:
             winter.raise_()
+        busy(0.25)
         self.anim.start()
 
     def step(self, value):
@@ -113,6 +115,7 @@ class Roll(QWidget):
         self.anim.finished.connect(self.stop)
         self.show()
         self.raise_()
+        busy(0.25)
         self.anim.start()
 
     def step(self, value):
