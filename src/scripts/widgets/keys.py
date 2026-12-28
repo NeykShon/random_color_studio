@@ -39,7 +39,12 @@ class KeyButton(QPushButton):
         option.text = ""  # фон и рамку рисует стиль, подпись с клавишей рисуем сами
         p.drawControl(QStyle.CE_PushButton, option)
         p.setRenderHint(QPainter.Antialiasing)
-        ink = self.palette().color(QPalette.ButtonText)
+        colors = getattr(self.window(), "qss_colors", None)
+        if colors:  # палитра виджета может отставать от стиля, и подпись сливалась с фоном
+            panel, fore = colors
+            ink = QColor(*(panel if self.property("primary") else fore))
+        else:
+            ink = self.palette().color(QPalette.ButtonText)
         text_w = self.fontMetrics().horizontalAdvance(self.text())
         cap_w = self.cap_width()
         x = max(4, (self.width() - text_w - 6 - cap_w) / 2)
@@ -54,11 +59,8 @@ class KeyButton(QPushButton):
         side.setAlpha(110)
         face.setAlpha(28)
         edge.setAlpha(150)
-        p.setPen(Qt.NoPen)
-        p.setBrush(side)
-        p.drawRoundedRect(cap.translated(0, 2), 4, 4)  # боковина клавиши
-        p.setBrush(self.palette().color(QPalette.Button))
-        p.drawRoundedRect(cap, 4, 4)
+        p.setPen(QPen(side, 2, Qt.SolidLine, Qt.RoundCap))  # нижняя кромка клавиши
+        p.drawLine(cap.bottomLeft() + QPointF(3, 1.5), cap.bottomRight() + QPointF(-3, 1.5))
         p.setBrush(face)
         p.setPen(QPen(edge, 1))
         p.drawRoundedRect(cap, 4, 4)

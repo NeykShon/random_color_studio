@@ -55,7 +55,6 @@
   "preview_search": "Search…",
   "preview_save": "Save",
   "preview_cancel": "Cancel",
-  "toast_invalid_hex": "Enter a 3 or 6 digit HEX",
   "toast_copied": "Copied: {text}",
   "gamut_clipped": "Chroma clipped to fit the screen",
   "about_title": "About",
@@ -135,5 +134,11 @@
   "history_more": "All ({n})",
   "export_vision": "Export vision palettes…",
   "help_history": "Up to 30 recent colors. Left click selects a color, right click builds palettes from it. History colors are read-only.",
-  "tip_copy_hex": "Copy HEX code"
+  "tip_copy_hex": "Copy HEX code",
+  "toast_saved": "Saved to history",
+  "toast_applied": "Color applied",
+  "toast_undo": "Undone",
+  "toast_redo": "Redone",
+  "nothing_undo": "Nothing to undo",
+  "nothing_redo": "Nothing to redo"
 }

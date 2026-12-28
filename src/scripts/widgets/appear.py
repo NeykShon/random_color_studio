@@ -98,3 +98,59 @@ class DialogFader(QObject):
             anim.valueChanged.connect(lambda v: obj.setWindowOpacity(float(v)))
             anim.start(QVariantAnimation.DeleteWhenStopped)
         return False
+
+
+class Roll(QWidget):
+    """Свёртывание меню: снимок плавно меняет высоту, пока само меню скрыто маской."""
+    def __init__(self, panel, pix, start, end, done):
+        super().__init__(panel.parentWidget())
+        self.pix, self.h, self.done = pix, float(start), done
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(panel.x(), panel.y(), panel.width(), max(start, end))
+        self.anim = QVariantAnimation(self, duration=200, startValue=float(start),
+                                      endValue=float(end), easingCurve=QEasingCurve.InOutCubic)
+        self.anim.valueChanged.connect(self.step)
+        self.anim.finished.connect(self.stop)
+        self.show()
+        self.raise_()
+        self.anim.start()
+
+    def step(self, value):
+        self.h = float(value)
+        self.update()
+
+    def stop(self):
+        self.anim.stop()
+        self.hide()
+        self.deleteLater()
+        self.done()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setClipRect(0, 0, self.width(), round(self.h))
+        p.drawPixmap(0, 0, self.pix)
+
+
+def roll(panel, toggle):
+    """toggle() сворачивает или разворачивает меню сразу, переход доигрывает снимок."""
+    if getattr(panel, "_roll", None) is not None:
+        panel._roll.stop()
+    if not PREFS["animations"] or not panel.isVisible():
+        toggle()
+        return
+    before, old_h = snapshot(panel), panel.height()
+    toggle()
+    new_h = panel.height()
+    pix = before if new_h < old_h else snapshot(panel)
+    shadow = getattr(panel, "shadow", None)
+
+    def done():
+        panel._roll = None
+        panel.clearMask()
+        if shadow:
+            shadow.follow()
+
+    panel.setMask(QRegion(-2, -2, 1, 1))
+    if shadow:
+        shadow.hide()
+    panel._roll = Roll(panel, pix, old_h, new_h, done)
