@@ -214,6 +214,12 @@ class Main(QWidget):
         self.edit_done = QTimer(self, singleShot=True, interval=150)  # доводит стиль после паузы
         self.edit_done.timeout.connect(lambda: self.refresh(editor=False, tools=False))
         self.live_edit, self._qss_time = False, 0.0
+        self.flow_paused = self.flow_waiting = False  # пауза перелива для сравнения цветов
+        self.flow_resume = QTimer(self, singleShot=True, interval=2000)
+        self.flow_resume.timeout.connect(self.resume_flow)
+        self._last_press = 0.0
+        self.settle = QTimer(self, singleShot=True, interval=260)  # после серии нажатий
+        self.settle.timeout.connect(lambda: self.fader.run(lambda: self.refresh(force_qss=True)))
         for b in self.left.findChildren(KeyButton):
             b.spread = b.key in ("P", "T", "I", "E")
         self.sticker_from, self.sticker_t, self.bar_from = None, 1.0, None
@@ -470,6 +476,24 @@ class Main(QWidget):
             return LANG["edit_shade"].format(name=LANG["shades"][column], p=step * 10)
         return LANG["edit_history"].format(n=number)
 
+    def pause_flow(self):
+        """Перелив гаснет, чтобы цвет фона было удобно сравнить."""
+        self.flow_paused = True
+        self.flow_resume.stop()
+        if QApplication.mouseButtons() & Qt.LeftButton:
+            self.flow_waiting = True  # тянут ползунок: таймер запустится по отпусканию
+        else:
+            self.flow_resume.start()
+
+    def cancel_pause(self):
+        self.flow_paused = self.flow_waiting = False
+        self.flow_resume.stop()
+
+    def resume_flow(self):
+        self.flow_paused = False
+        if bg_animated() and (PREFS["animate_bg"] or self.editing_bg()):
+            self._fade_bg_flow(1.0, 1050)
+
     def snap_background(self):
         """Ставит цвет фона сразу. Перелив при этом идёт дальше в новых оттенках."""
         target = tuple(self.bg_color or self.color)
@@ -486,8 +510,12 @@ class Main(QWidget):
             self.flow_anim.stop()
             self.flow_opacity = 0.0
         elif flowing or PREFS["animate_bg"]:
-            self._fade_bg_flow(1.0, 600)  # уже видимый перелив не перезапускается
+            if not self.editing_bg():
+                self.cancel_pause()
+            # уже идущий переход не перезапускается
+            self._fade_bg_flow(0.0, 260) if self.flow_paused else self._fade_bg_flow(1.0, 850)
         else:
+            self.cancel_pause()
             self._fade_bg_flow(0.0, 260)
 
         self.update()
@@ -570,7 +598,23 @@ class Main(QWidget):
         if self.active_swatch is not None:  # меняется только редактируемый цвет
             self.fader.run(lambda: self.put_color(new_col, smooth=True))
             return
-        self.start_wave(new_col, origin)
+        now = time.monotonic()
+        rapid, self._last_press = now - self._last_press < 0.45, now
+        if rapid and PREFS["animations"]:
+            self.quick_color(new_col)
+        else:
+            self.settle.stop()
+            self.start_wave(new_col, origin)
+
+    def quick_color(self, color):
+        """Дешёвое обновление при частых нажатиях: только стикер, HEX и история."""
+        self.fader.finish()
+        self.set_base_color(color)
+        self.history = [color] + [c for c in self.history if c != color][:29]
+        self.big.setColor(color)
+        self.hex.setText(to_hex(color))
+        self.rgb.setText("RGB {}, {}, {}".format(*color))
+        self.settle.start()
 
     def press_new(self):
         if PREFS["extras"]:
@@ -768,6 +812,7 @@ class Main(QWidget):
         self.selected = color
         if swatch.kind == "bg":
             self.bg_color = color
+            self.pause_flow()
             if smooth:
                 self.animate_bg_surface(color)
             else:
@@ -1740,6 +1785,9 @@ class Main(QWidget):
 
     def eventFilter(self, obj, e):
         """Клавиши и контекстные действия ловим на уровне приложения."""
+        if e.type() == QEvent.MouseButtonRelease and getattr(self, "flow_waiting", False):
+            self.flow_waiting = False
+            self.flow_resume.start()
         if e.type() == QEvent.MouseButtonPress and e.button() == Qt.RightButton and self.toolbox:
             if obj is self.history_button:
                 self.history_menu.reset_to_default()
