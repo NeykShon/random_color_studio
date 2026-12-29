@@ -1,6 +1,6 @@
 """Плавная смена цвета всего окна: прежний вид растворяется в новом."""
 from PySide6.QtCore import QEasingCurve, Qt, QVariantAnimation
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QWidget
 
 from scripts.color_math import mix
@@ -42,14 +42,25 @@ class Fader(QWidget):
         change()
         shown = shown or toast.isVisible()
         toast.hide()
-        app.bg_color_anim.stop()
-        app._display_bg_color = tuple(app.bg_color or app.color)
-        app._bg_cache = None
+        live = app.flow_opacity > 0.001  # идёт перелив: фон под переходом остаётся живым
+        if not live:
+            app.bg_color_anim.stop()
+            app._display_bg_color = tuple(app.bg_color or app.color)
+            app._bg_cache = None
         self.old, self.new, self.t = old, app.grab(), 0.0
         sticker.show()
         self.colors = (start, tuple(sticker.color))
         sticker.setColor(start)
         self.setGeometry(app.rect())
+        if live:  # растворяются только панели, перелив не замирает и не прыгает
+            region = QRegion()
+            for panel in (app.left, app.right, app.picked_card, app.picker, app.toolbox,
+                          app.history_menu):
+                if panel and not panel.isHidden():
+                    region += QRegion(panel.geometry())
+            self.setMask(region)
+        else:
+            self.clearMask()
         self.show()
         self.raise_()
         sticker.raise_()  # над переходом, а открытые меню остаются над стикером
